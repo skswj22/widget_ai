@@ -5,4 +5,5 @@ pub fn run() {
 }
 pub mod model;
 pub mod providers;
+pub mod statusline;
 pub mod tokens;

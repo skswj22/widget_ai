@@ -106,7 +106,9 @@ pub fn collect(tool: Tool, now: i64) -> Reading {
     }
     (reading.five, reading.week) = match tool {
         Tool::Codex => codex::recent(now),
-        Tool::Claude => (None, None),
+        Tool::Claude => crate::statusline::location()
+            .map(|p| crate::statusline::read_limits(&p, now))
+            .unwrap_or_default(),
         Tool::Agy => json("agy", &["usage", "--json"])
             .map(|data| agy::limits(&data, now))
             .unwrap_or_default(),

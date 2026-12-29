@@ -1,0 +1,22 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use std::io::{self, Read};
+use widget_ai_lib::statusline;
+
+fn main() -> io::Result<()> {
+    let mut input = Vec::new();
+    io::stdin().read_to_end(&mut input)?;
+    if let Some(path) = statusline::location() {
+        let _ = statusline::save_limits(&path, &input, chrono::Utc::now().timestamp());
+    }
+    let mut args = std::env::args_os().skip(1);
+    if let Some(command) = args.next() {
+        let code = statusline::forward(
+            &command,
+            &args.collect::<Vec<_>>(),
+            &input,
+            &mut io::stdout(),
+        )?;
+        std::process::exit(code)
+    }
+    Ok(())
+}
