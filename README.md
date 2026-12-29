@@ -24,13 +24,13 @@ Claude   76%
 | 파일 | 역할 |
 | --- | --- |
 | `widget_ai.exe` | 위젯 본체 |
-| `widget-statusline.exe` | Claude Code의 한도를 위젯에 전달하는 보조 프로그램 |
+| `widget-statusline.exe` | Claude Code를 쓰는 동안 한도를 바로 전달하는 보조 프로그램(선택) |
 
 Windows 11에서 사용하며, 표시할 도구의 CLI(`codex`, `claude`, `agy`)가 설치되고 로그인되어 있어야 합니다. PC를 켤 때 자동으로 실행하려면 `Win+R`에서 `shell:startup`을 열고 `widget_ai.exe`의 바로가기를 넣습니다.
 
-### Claude Code 연결
+### Claude Code 상태줄 연결(선택)
 
-Claude Code는 사용률을 상태줄로만 알려 줍니다. 위젯에 표시하려면 `~/.claude/settings.json`의 상태줄 명령 앞에 `widget-statusline.exe`를 넣어야 합니다. 기존 상태줄은 그대로 나옵니다. 설정 예시와 되돌리는 방법은 [Claude Code 상태줄 연동](docs/claude-statusline.md)에 있습니다.
+연결하지 않아도 Claude 사용률은 2분마다 갱신됩니다. 이 PC에서 Claude Code를 쓰는 동안 1~2초 안에 반영되게 하려면 `~/.claude/settings.json`의 상태줄 명령 앞에 `widget-statusline.exe`를 넣습니다. 기존 상태줄은 그대로 나옵니다. 설정 예시와 되돌리는 방법은 [Claude Code 상태줄 연동](docs/claude-statusline.md)에 있습니다.
 
 연결한 뒤에는 `widget-statusline.exe`를 지우거나 옮기면 상태줄도 나오지 않습니다.
 
@@ -50,13 +50,13 @@ Claude Code는 사용률을 상태줄로만 알려 줍니다. 위젯에 표시�
 
 사용률은 남은 양이 아니라 **이미 쓴 양**입니다. `0%`는 실제로 0을 확인한 값이고, `—`는 아직 확인하지 못했거나 초기화 시각이 지나 새 값을 기다리는 상태입니다.
 
-| 도구 | 한도 | 오늘·어제 토큰 |
-| --- | --- | --- |
-| Codex | 가장 최근에 기록된 세션 | 이 PC의 세션 기록 |
-| Claude Code | 상태줄로 받은 최근 값 | 이 PC의 대화 기록 |
-| agy | `agy usage --json`의 Gemini 한도 | 표시하지 않음 |
+| 도구 | 한도 | 갱신 주기 | 오늘·어제 토큰 |
+| --- | --- | --- | --- |
+| Codex | `codex app-server`의 계정 한도 | 1분 | 이 PC의 세션 기록 |
+| Claude Code | `claude -p "/usage"`의 계정 한도와 상태줄 | 2분, 상태줄은 1~2초 | 이 PC의 대화 기록 |
+| agy | `agy usage --json`의 Gemini 한도 | 2분 | 표시하지 않음 |
 
-값은 5분마다 다시 조회합니다. Claude 한도는 상태줄이 갱신되면 바로 반영됩니다. Codex와 Claude의 한도는 각 도구를 사용해야 새로 기록되므로, 다른 기기에서 쓴 양은 이 PC에서 다시 사용할 때까지 늦게 보일 수 있습니다. 토큰에는 캐시가 포함되고, 다른 PC에서 쓴 양은 들어가지 않습니다.
+한도는 각 도구의 서버에서 받은 계정 전체 값이고, 조회할 때 토큰을 쓰지 않습니다. Codex를 조회하지 못하면 이 PC의 최근 세션 기록을 대신 쓰고, Claude를 조회하지 못하면 마지막 값을 유지한 채 5분 뒤에 다시 시도합니다. 토큰에는 캐시가 포함되고, 다른 PC에서 쓴 양은 들어가지 않습니다.
 
 ## 개인정보
 
@@ -102,6 +102,7 @@ npx playwright test
 
 ## 알려진 제한
 
+- Claude 한도는 `/usage`가 출력하는 영어 문장에서 읽습니다. Claude Code가 문구를 바꾸면 읽지 못할 수 있으며, 이때는 상태줄로 받은 값만 표시합니다.
 - 중복 실행을 막지 않아, 앱을 두 번 켜면 위젯도 두 개씩 나옵니다.
 - 작업표시줄 자동 숨김, 125% 이상 배율, 보조 모니터, 전체화면 앱은 실제 환경에서 확인하지 못했습니다. 자세한 내용은 [검증 기록](docs/windows-verification.md)에 있습니다.
 
