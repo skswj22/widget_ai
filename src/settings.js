@@ -1,0 +1,79 @@
+import { element, logo, tools } from './view.js'
+
+/** Lets the user pick tools and put them in order. `done` gets the picked ones from top to bottom. */
+export function renderSettings(root, items, done) {
+  root.replaceChildren()
+  root.className = 'settings'
+  root.onkeydown = null
+  const hint = element('p', '쓰는 도구를 고르고, 끌어서 순서를 정하세요.')
+  hint.append(element('br'), '위의 두 개가 작업표시줄에 나옵니다.')
+  const list = element('ul')
+  const finish = element('button', '완료', 'done')
+  const picked = () => [...list.children].filter(row => row.querySelector('input').checked)
+
+  function refresh() {
+    const rows = picked()
+    for (const row of list.children) {
+      const place = rows.indexOf(row)
+      row.classList.toggle('off', place < 0)
+      row.querySelector('.tag')?.remove()
+      if (place === 0 || place === 1) row.append(element('span', `작업표시줄 ${place + 1}번째 줄`, 'tag'))
+    }
+    finish.disabled = !rows.length
+  }
+
+  // Moves the neighbour, not the row itself: a row taken out of the page loses the pointer and focus.
+  function move(row, step) {
+    const other = step < 0 ? row.previousElementSibling : row.nextElementSibling
+    if (!other) return false
+    if (step < 0) row.after(other)
+    else row.before(other)
+    refresh()
+    return true
+  }
+
+  function drag(row, event) {
+    if (event.button !== 0 || event.target.matches('input')) return
+    let from = event.clientY
+    row.setPointerCapture(event.pointerId)
+    row.classList.add('drag')
+    row.onpointermove = ({ clientY }) => {
+      const step = Math.sign(clientY - from)
+      const height = row.offsetHeight + parseFloat(getComputedStyle(list).rowGap)
+      while (Math.abs(clientY - from) > height / 2 && Math.sign(clientY - from) === step && move(row, step)) from += step * height
+      row.style.transform = `translateY(${clientY - from}px)`
+    }
+    row.onlostpointercapture = () => {
+      row.onpointermove = null
+      row.style.transform = ''
+      row.classList.remove('drag')
+    }
+  }
+
+  for (const { tool, selected, installed } of items) {
+    const row = element('li', null, 'tool')
+    const [name] = tools[tool]
+    const check = element('input')
+    check.type = 'checkbox'
+    check.checked = selected
+    check.setAttribute('aria-label', name)
+    check.onchange = refresh
+    const label = element('span', name, 'name')
+    if (!installed) label.append(element('small', '설치되지 않음'))
+    row.dataset.tool = tool
+    row.tabIndex = 0
+    row.setAttribute('aria-label', name + ', 위아래 방향키로 순서 바꾸기')
+    row.onpointerdown = event => drag(row, event)
+    row.onkeydown = event => {
+      const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
+      if (!step) return
+      event.preventDefault()
+      move(row, step)
+    }
+    row.append(element('span', '≡', 'grip'), check, logo(tool), label)
+    list.append(row)
+  }
+  finish.onclick = () => done(picked().map(row => row.dataset.tool))
+  root.append(element('h1', '사용할 도구'), hint, list, finish)
+  refresh()
+}

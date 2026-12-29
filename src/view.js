@@ -3,13 +3,13 @@ import claude from './logos/claude.svg'
 import agy from './logos/agy.svg'
 import './widget.css'
 
-const tools = {
+export const tools = {
   codex: ['Codex', gpt, '#fff'],
   claude: ['Claude', claude, '#d97757'],
   agy: ['Antigravity', agy, '#4896ff']
 }
 
-function element(tag, text, className) {
+export function element(tag, text, className) {
   const node = document.createElement(tag)
   if (text != null) node.textContent = text
   if (className) node.className = className
@@ -23,7 +23,7 @@ export function formatReset(resetAt, nowSeconds) {
   return units.filter(([value]) => value).slice(0, 2).map(([value, unit]) => value + unit).join(' ')
 }
 
-function logo(tool) {
+export function logo(tool) {
   const image = element('img')
   const [name, src] = tools[tool]
   image.src = src

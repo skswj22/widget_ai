@@ -70,21 +70,124 @@ test('detail_and_back', async ({ page }) => {
 test.describe('app window', () => {
   const calls = page => page.evaluate(() => window.calls.map(([cmd]) => cmd))
 
-  async function open(page, label) {
-    await page.addInitScript(({ snapshot, label }) => {
+  const picker = first => ({
+    first,
+    tools: [
+      { tool: 'claude', selected: true, installed: true },
+      { tool: 'agy', selected: true, installed: true },
+      { tool: 'codex', selected: false, installed: false }
+    ]
+  })
+
+  async function open(page, label, first = false) {
+    await page.addInitScript(({ snapshot, label, picker }) => {
+      const callbacks = []
+      const handlers = {}
       window.calls = []
+      window.emit = (event, payload) => callbacks[handlers[event]]({ event, payload })
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label }, currentWebview: { label, windowLabel: label } },
-        transformCallback: () => 1,
+        transformCallback: callback => callbacks.push(callback) - 1,
         invoke: async (cmd, args) => {
           window.calls.push([cmd, args])
-          return cmd === 'snapshot' ? snapshot : null
+          if (cmd === 'plugin:event|listen') handlers[args.event] = args.handler
+          return { snapshot, picker }[cmd] ?? null
         }
       }
-    }, { snapshot, label })
+    }, { snapshot, label, picker: picker(first) })
     await page.goto('/')
-    await expect(page.locator('.card')).toHaveCount(3)
+    await expect(page.locator(first && label === 'widget' ? '.tool' : '.card')).toHaveCount(3)
   }
+
+  const order = page => page.locator('.tool').evaluateAll(rows => rows.map(row => row.dataset.tool))
+  const chosen = page => page.evaluate(() => window.calls.filter(([cmd]) => cmd === 'choose_tools').map(([, args]) => args.tools))
+
+  async function press(page, tool) {
+    const box = await page.locator(`.tool[data-tool=${tool}] .name`).boundingBox()
+    const [x, y] = [box.x + 5, box.y + 5]
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    return [x, y]
+  }
+
+  test('first_run_picks_tools', async ({ page }) => {
+    await open(page, 'widget', true)
+    await expect(page.locator('.card')).toHaveCount(0)
+    await expect(page.getByRole('checkbox')).toHaveCount(3)
+    await expect(page.getByRole('checkbox', { name: 'Claude' })).toBeChecked()
+    await expect(page.getByRole('checkbox', { name: 'Codex' })).not.toBeChecked()
+    await expect(page.locator('.tool')).toContainText(['Claude', 'Antigravity', '설치되지 않음'])
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.tool')).toHaveCount(3)
+    await page.getByRole('button', { name: '완료' }).click()
+    await expect(page.locator('.card')).toHaveCount(3)
+    expect(await chosen(page)).toEqual([['claude', 'agy']])
+  })
+
+  test('hidden_popup_skips_first_run', async ({ page }) => {
+    await open(page, 'popup', true)
+    await expect(page.locator('.tool')).toHaveCount(0)
+  })
+
+  test('drag_reorders_not_window', async ({ page }) => {
+    await open(page, 'widget', true)
+    const [x, y] = await press(page, 'codex')
+    await page.mouse.move(x, y - 120, { steps: 12 })
+    await page.mouse.up()
+    expect(await order(page)).toEqual(['codex', 'claude', 'agy'])
+    expect(await calls(page)).not.toContain('plugin:window|start_dragging')
+    const title = await page.getByRole('heading', { name: '사용할 도구' }).boundingBox()
+    await page.mouse.move(title.x + 5, title.y + 5)
+    await page.mouse.down()
+    await page.mouse.move(title.x + 40, title.y + 5)
+    expect(await calls(page)).toContain('plugin:window|start_dragging')
+  })
+
+  test('drag_ends_outside', async ({ page }) => {
+    await open(page, 'widget', true)
+    const [, y] = await press(page, 'agy')
+    await page.mouse.move(-60, y - 60, { steps: 8 })
+    await expect(page.locator('.tool.drag')).toHaveCount(1)
+    await page.mouse.up()
+    await expect(page.locator('.tool.drag')).toHaveCount(0)
+    expect(await page.locator('.tool').evaluateAll(rows => rows.map(row => row.style.transform))).toEqual(['', '', ''])
+    expect(await order(page)).toEqual(['agy', 'claude', 'codex'])
+  })
+
+  test('arrow_keys_reorder', async ({ page }) => {
+    await open(page, 'widget', true)
+    const agy = page.locator('.tool[data-tool=agy]')
+    await agy.press('ArrowUp')
+    expect(await order(page)).toEqual(['agy', 'claude', 'codex'])
+    await expect(agy).toBeFocused()
+    await agy.press('ArrowUp')
+    await agy.press('ArrowDown')
+    expect(await order(page)).toEqual(['claude', 'agy', 'codex'])
+  })
+
+  test('needs_one_tool', async ({ page }) => {
+    await open(page, 'widget', true)
+    await expect(page.locator('.tag')).toHaveText(['작업표시줄 1번째 줄', '작업표시줄 2번째 줄'])
+    await page.getByRole('checkbox', { name: 'Codex' }).check()
+    await expect(page.locator('.tag')).toHaveCount(2)
+    for (const name of ['Claude', 'Antigravity', 'Codex']) await page.getByRole('checkbox', { name }).uncheck()
+    await expect(page.locator('.tag')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '완료' })).toBeDisabled()
+  })
+
+  test('settings_survive_updates', async ({ page }) => {
+    await open(page, 'widget')
+    await page.getByRole('button', { name: 'Codex 상세 보기' }).click()
+    await page.evaluate(() => window.emit('open-settings'))
+    await expect(page.locator('.tool')).toHaveCount(3)
+    await page.locator('.tool[data-tool=agy]').press('ArrowUp')
+    await page.evaluate(snapshot => window.emit('usage-changed', { ...snapshot, revision: 2 }), snapshot)
+    await page.evaluate(() => window.emit('open-settings'))
+    expect(await order(page)).toEqual(['agy', 'claude', 'codex'])
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.card')).toHaveCount(3)
+    expect(await chosen(page)).toEqual([])
+  })
 
   test('popup_escape', async ({ page }) => {
     await open(page, 'popup')

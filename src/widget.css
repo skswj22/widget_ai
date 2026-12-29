@@ -31,6 +31,23 @@ h2 { margin: 0 0 14px }
 .row + .row { margin-top: 12px }
 .limit + .limit { margin-top: 16px }
 .tokens .row { color: #bbb }
+.settings { padding: 14px; user-select: none }
+.settings h1 { font-size: 14px; margin: 2px 0 0 }
+.settings p { margin: -4px 0 0; color: #b5b5b5 }
+.settings ul { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none }
+.tool { display: flex; align-items: center; gap: 9px; padding: 9px 12px; position: relative; background: #151515; border-radius: 14px; cursor: grab; touch-action: none }
+.tool:hover { background: #202020 }
+.tool:focus-visible, .tool input:focus-visible { outline: 2px solid #4896ff; outline-offset: 1px }
+.tool.drag { z-index: 1; background: #262626; box-shadow: 0 8px 22px #000c; cursor: grabbing }
+.tool img { width: 22px }
+.grip { color: #888; font-size: 15px; line-height: 1 }
+.tool input { width: 18px; height: 18px; margin: 0; accent-color: #8ee6c0; cursor: pointer }
+.name { flex: 1; font-size: 13px; font-weight: 600 }
+.name small { margin-left: 9px; font-weight: 400 }
+.off .name, .off img { opacity: .55 }
+.tag { padding: 2px 7px; border: 1px solid #8ee6c055; border-radius: 7px; color: #8ee6c0; font-size: 11px }
+.done { justify-self: end; padding: 7px 18px; border-radius: 10px; background: #8ee6c0; color: #000; font-weight: 600 }
+.done:disabled { background: #333; color: #888; cursor: default }
 @media (max-width: 430px) {
   aside span { font-size: 11px }
   aside b { font-size: 12px }

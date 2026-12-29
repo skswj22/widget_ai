@@ -1,11 +1,14 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window'
+import { renderSettings } from './settings.js'
 import { render } from './view.js'
 
 const root = document.querySelector('#widget')
 let selected = null
 let current = { revision: -1, readings: [] }
+// Set while the settings are open. Updates must not redraw them, or the unsaved order is lost.
+let picker = null
 
 function select(tool) {
   selected = tool
@@ -13,7 +16,10 @@ function select(tool) {
 }
 
 function redraw() {
-  render(root, current, selected, Math.floor(Date.now() / 1000), select)
+  if (!picker) {
+    root.className = ''
+    render(root, current, selected, Math.floor(Date.now() / 1000), select)
+  }
   const height = Math.ceil(root.getBoundingClientRect().height)
   if (height !== window.innerHeight) {
     getCurrentWindow().setSize(new LogicalSize(454, height)).catch(console.error)
@@ -26,11 +32,31 @@ function update(value) {
   redraw()
 }
 
+function openSettings(value) {
+  if (picker) return
+  picker = value
+  selected = null
+  renderSettings(root, picker.tools, async tools => {
+    await invoke('choose_tools', { tools })
+    const latest = await invoke('snapshot')
+    closeSettings()
+    update(latest)
+  })
+  redraw()
+}
+
+function closeSettings() {
+  picker = null
+  select(null)
+}
+
 // Cards fill the window, so a drag may start on one. A press that stays put is still a click.
 function enableDrag() {
   let from = null
   document.addEventListener('pointerdown', event => {
-    from = event.button === 0 ? [event.screenX, event.screenY] : null
+    // Dragging a row in the settings changes the order instead.
+    const moves = event.button === 0 && !event.target.closest('.tool')
+    from = moves ? [event.screenX, event.screenY] : null
   })
   document.addEventListener('pointerup', () => { from = null })
   document.addEventListener('pointermove', event => {
@@ -49,12 +75,20 @@ async function start() {
   })
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return
-    if (selected) select(null)
+    if (picker) {
+      if (!picker.first) closeSettings()
+    } else if (selected) select(null)
     else if (popup) invoke('close_popup').catch(console.error)
   })
-  await listen('popup-closed', () => { if (popup) select(null) })
+  await listen('popup-closed', () => { if (popup) closeSettings() })
+  await listen('open-settings', async () => openSettings(await invoke('picker')))
   await listen('usage-changed', event => update(event.payload))
   update(await invoke('snapshot'))
+  // Only the desktop widget asks on the first run. A hidden popup would stay on the settings.
+  if (!popup) {
+    const value = await invoke('picker')
+    if (value.first) openSettings(value)
+  }
   setInterval(redraw, 60000)
 }
 
