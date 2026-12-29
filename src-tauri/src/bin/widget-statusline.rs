@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Stays a console program: a windowless one would open a console for the command it forwards to.
 use std::io::{self, Read};
 use widget_ai_lib::statusline;
 
