@@ -19,7 +19,7 @@ Claude   76%
 
 ## 설치와 실행
 
-Windows x64용 `widget_ai_0.1.0_x64-setup.exe`를 실행합니다. 위젯과 Claude 상태줄 보조 프로그램이 함께 설치됩니다. 기본 위치는 `%LOCALAPPDATA%\Programs\widget_ai`입니다. 기존 사용자는 위젯을 종료하고 같은 폴더에 설치하세요. 설치 화면에서 이전 버전을 먼저 제거하도록 골라도 Claude 연동은 유지됩니다.
+[릴리스 페이지](https://github.com/skswj22/widget_ai/releases/latest)에서 Windows x64용 설치 파일(`widget_ai_…_x64-setup.exe`)을 내려받아 실행합니다. 서명하지 않은 파일이라 Windows 보안 경고가 뜰 수 있습니다. 위젯과 Claude 상태줄 보조 프로그램이 함께 설치됩니다. 기본 위치는 `%LOCALAPPDATA%\Programs\widget_ai`입니다. 기존 사용자는 위젯을 종료하고 같은 폴더에 설치하세요. 설치 화면에서 이전 버전을 먼저 제거하도록 골라도 Claude 연동은 유지됩니다.
 
 Windows 11에서 사용하며, 표시할 도구의 CLI(`codex`, `claude`, `agy`)가 설치되고 로그인되어 있어야 합니다. PC를 켤 때 자동으로 실행하려면 `Win+R`에서 `shell:startup`을 열고 `widget_ai.exe`의 바로가기를 넣습니다.
 

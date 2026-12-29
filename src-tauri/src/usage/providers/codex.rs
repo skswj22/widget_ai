@@ -9,7 +9,9 @@ use std::{
 
 pub(super) fn account(now: i64) -> (Option<Identity>, Option<Windows>) {
     let input = concat!(
-        r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"widget_ai","version":"0.1.0"}}}"#,
+        r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"widget_ai","version":""#,
+        env!("CARGO_PKG_VERSION"),
+        r#""}}}"#,
         "\n",
         r#"{"method":"initialized"}"#,
         "\n",
