@@ -5,6 +5,7 @@ use crate::usage::model::{Limit, Reading, Tool, mask_email};
 use chrono::{DateTime, FixedOffset};
 use serde_json::Value;
 use std::{
+    ffi::OsStr,
     fs,
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::windows::process::CommandExt,
@@ -36,8 +37,21 @@ fn identity(email: &str, plan: Option<&str>) -> Option<Identity> {
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// With `input`, talks JSON-RPC and returns the replies to requests 2 and 3, one per line.
+/// Windows starts only `.exe` files by their bare name, but npm installs `.cmd` files.
+fn find_program(name: &str, path: &OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .flat_map(|dir| ["exe", "cmd"].map(|kind| dir.join(format!("{name}.{kind}"))))
+        .find(|file| file.is_file())
+}
+
 fn query(program: &str, args: &[&str], input: Option<&str>) -> Option<String> {
+    let program = find_program(program, &std::env::var_os("PATH")?)?;
+    run(&program, args, input)
+}
+
+/// With `input`, talks JSON-RPC and returns the replies to requests 2 and 3, one per line.
+fn run(program: &Path, args: &[&str], input: Option<&str>) -> Option<String> {
     let mut child = Command::new(program)
         .args(args)
         .creation_flags(0x08000000)
@@ -179,6 +193,37 @@ pub(crate) fn last_event(path: &Path) -> Option<DateTime<FixedOffset>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_exe_before_cmd() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        for file in [
+            a.join("codex"),
+            a.join("codex.cmd"),
+            b.join("codex.exe"),
+            b.join("codex.cmd"),
+        ] {
+            fs::write(file, "").unwrap();
+        }
+        let find =
+            |name, dirs: &[&PathBuf]| find_program(name, &std::env::join_paths(dirs).unwrap());
+        assert_eq!(find("codex", &[&a]), Some(a.join("codex.cmd")));
+        assert_eq!(find("codex", &[&b, &a]), Some(b.join("codex.exe")));
+        assert_eq!(find("agy", &[&a, &b]), None);
+    }
+
+    // npm installs only codex.cmd, which Windows does not start by its bare name.
+    #[test]
+    fn runs_cmd_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("echo.cmd");
+        fs::write(&program, "@echo off\r\necho {\"ok\":1}\r\n").unwrap();
+        let output = run(&program, &["usage", "--json"], None).unwrap();
+        assert_eq!(output.trim(), r#"{"ok":1}"#);
+    }
 
     #[test]
     fn agy_gemini_only() {
