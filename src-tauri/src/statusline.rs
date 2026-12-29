@@ -104,20 +104,32 @@ pub fn forward(
     run_command(Command::new(cmd).args(args), input, output)
 }
 
+/// Runs the original command in the shell Claude Code would have used for it.
+/// `shell` is what `$BASH$PSHOME` became: bash itself, or the folder of PowerShell.
 pub fn forward_managed(
     command: Option<&str>,
+    shell: &OsStr,
     input: &[u8],
     output: &mut impl Write,
 ) -> io::Result<i32> {
-    use std::os::windows::process::CommandExt;
     let Some(command) = command else { return Ok(0) };
-    // Preserve the original shell syntax. Only the saved command is executable, never stdin.
-    let shell = std::env::var_os("ComSpec").unwrap_or_else(|| OsString::from("cmd.exe"));
-    let mut child = Command::new(shell);
-    child
-        .args(["/D", "/S", "/C"])
-        .raw_arg(format!("\"{command}\""));
-    run_command(&mut child, input, output)
+    let mut path = PathBuf::from(shell);
+    let flags: &[&str] = if path.is_dir() {
+        path.push("pwsh.exe");
+        if !path.is_file() {
+            path.set_file_name("powershell.exe");
+        }
+        &["-NoProfile", "-Command"]
+    } else {
+        // MSYS_NO_PATHCONV leaves the path as bash sees it, inside the Git folder.
+        if let Some(inner) = shell.to_str().and_then(|s| s.strip_prefix('/')) {
+            let files = std::env::var_os("ProgramFiles").ok_or(io::ErrorKind::NotFound)?;
+            path = PathBuf::from(files).join("Git").join(inner);
+        }
+        path.set_extension("exe");
+        &["-c"]
+    };
+    run_command(Command::new(path).args(flags).arg(command), input, output)
 }
 
 fn run_command(command: &mut Command, input: &[u8], output: &mut impl Write) -> io::Result<i32> {
@@ -208,12 +220,12 @@ exit 7
 "#,
         )
         .unwrap();
-        let command = format!(
-            r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{}" "a b""#,
-            script.display()
-        );
+        let command = format!(r#"& "{}" "a b"; exit $LASTEXITCODE"#, script.display());
+        let command = format!("Set-ExecutionPolicy -Scope Process Bypass; {command}");
+        let shell = std::env::var_os("SystemRoot").unwrap();
+        let shell = Path::new(&shell).join("System32/WindowsPowerShell/v1.0");
         let mut output = Vec::new();
-        let exit = forward_managed(Some(&command), SAMPLE, &mut output).unwrap();
+        let exit = forward_managed(Some(&command), shell.as_os_str(), SAMPLE, &mut output).unwrap();
         assert_eq!(exit, 7);
         assert_eq!(output, SAMPLE);
     }
@@ -221,7 +233,10 @@ exit 7
     #[test]
     fn managed_without_previous() {
         let mut output = Vec::new();
-        assert_eq!(forward_managed(None, SAMPLE, &mut output).unwrap(), 0);
+        assert_eq!(
+            forward_managed(None, OsStr::new(""), SAMPLE, &mut output).unwrap(),
+            0
+        );
         assert!(output.is_empty());
     }
 

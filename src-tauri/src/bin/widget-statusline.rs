@@ -13,7 +13,13 @@ fn main() -> io::Result<()> {
         if command == "--managed" {
             let paths = claude_link::LinkPaths::current()?;
             let previous = claude_link::previous_command(&paths)?;
-            let code = statusline::forward_managed(previous.as_deref(), &input, &mut io::stdout())?;
+            let shell = args.next().unwrap_or_default();
+            let code = statusline::forward_managed(
+                previous.as_deref(),
+                &shell,
+                &input,
+                &mut io::stdout(),
+            )?;
             std::process::exit(code);
         }
         let code = statusline::forward(

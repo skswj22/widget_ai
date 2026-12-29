@@ -36,9 +36,41 @@ impl LinkPaths {
         })
     }
 
-    fn command(&self) -> String {
-        format!("\"{}\" --managed", self.helper.display())
+    /// Claude Code runs this in Git Bash, or in PowerShell without it. A quoted program is a
+    /// syntax error in PowerShell, so the path has to be readable by both without quotes.
+    /// `$BASH$PSHOME` becomes bash's own path in one and PowerShell's folder in the other.
+    /// PowerShell would otherwise turn every failure into 1; in bash this is a plain `exit`.
+    fn command(&self) -> io::Result<String> {
+        let plain = |path: &Path| {
+            let text = path.to_str()?.replace('\\', "/");
+            text.chars()
+                .all(|c| c.is_alphanumeric() || ":/._-~+".contains(c))
+                .then_some(text)
+        };
+        let name = self.helper.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        plain(&self.helper)
+            .or_else(|| plain(&short_path(self.helper.parent()?)?.join(name)))
+            .map(|helper| format!("{helper} --managed $BASH$PSHOME; exit $LASTEXITCODE"))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "설치 폴더 이름에 공백이나 특수문자가 있어 연결할 수 없습니다",
+                )
+            })
     }
+}
+
+/// The 8.3 name, which has no spaces.
+fn short_path(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows::{Win32::Storage::FileSystem::GetShortPathNameW, core::PCWSTR};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut short = vec![0; 1024];
+    // The input is null terminated and both buffers outlive the call.
+    let len = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut short)) } as usize;
+    (1..short.len())
+        .contains(&len)
+        .then(|| std::ffi::OsString::from_wide(&short[..len]).into())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,7 +117,10 @@ fn read_link(paths: &LinkPaths) -> io::Result<Option<Link>> {
 fn current_state(paths: &LinkPaths, settings: &Value, link: Option<&Link>) -> LinkState {
     let status = settings.get("statusLine");
     if let Some(link) = link {
-        return if status == Some(&link.registered) && link.registered["command"] == paths.command()
+        return if status == Some(&link.registered)
+            && paths
+                .command()
+                .is_ok_and(|command| link.registered["command"] == command)
         {
             LinkState::Managed
         } else {
@@ -147,7 +182,7 @@ pub fn adopt_existing(paths: &LinkPaths) -> io::Result<LinkState> {
     if let Some(bytes) = raw.as_deref() {
         backup(&paths.settings, bytes)?;
     }
-    link.registered["command"] = json!(paths.command());
+    link.registered["command"] = json!(paths.command()?);
     settings["statusLine"] = link.registered.clone();
     let bytes = serde_json::to_vec(&link)?;
     replace_if_unchanged(&paths.metadata, old.as_deref(), &bytes)?;
@@ -278,7 +313,7 @@ pub fn set_enabled(paths: &LinkPaths, enabled: bool) -> io::Result<LinkState> {
         let mut registered = original
             .clone()
             .unwrap_or_else(|| json!({"type":"command"}));
-        registered["command"] = json!(paths.command());
+        registered["command"] = json!(paths.command()?);
         let link = Link {
             settings: paths.settings.clone(),
             original,
@@ -320,7 +355,7 @@ pub fn prepare_uninstall(paths: &LinkPaths) -> io::Result<()> {
 
 pub fn previous_command(paths: &LinkPaths) -> io::Result<Option<String>> {
     let link = read_link(paths)?.ok_or(io::ErrorKind::NotFound)?;
-    if link.registered["command"] != paths.command() {
+    if link.registered["command"] != paths.command()? {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(link
@@ -424,7 +459,10 @@ mod tests {
         fs::create_dir_all(paths.helper.parent().unwrap()).unwrap();
         fs::write(&paths.helper, b"new").unwrap();
         assert_eq!(adopt_existing(&paths).unwrap(), LinkState::Managed);
-        assert_eq!(read(&paths)["statusLine"]["command"], paths.command());
+        assert_eq!(
+            read(&paths)["statusLine"]["command"],
+            paths.command().unwrap()
+        );
         assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Off);
     }
     #[test]
