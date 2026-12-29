@@ -4,7 +4,7 @@ Claude Code가 응답 후 상태줄로 보내는 5H·1W 한도를 위젯에 전�
 
 ## 임시 세션에서 확인
 
-1. `widget-statusline.exe`를 위젯과 같은 폴더에 둔다. 아래 예시의 절대 경로를 실제 위치로 바꾼다.
+1. `npm run tauri build`로 만든 `src-tauri/target/release/widget-statusline.exe`를 위젯과 같은 폴더에 둔다. 아래 예시의 절대 경로를 실제 위치로 바꾼다.
 2. 기존 상태줄이 있다면 실행 파일 뒤에 기존 프로그램과 인수를 전달한다. 기존 명령이 PowerShell 스크립트인 경우의 예시다.
 
 ```json
