@@ -228,6 +228,8 @@ fn apply(app: &AppHandle) {
     if let Some(controls) = app.try_state::<Controls>() {
         let _ = controls.desktop.set_checked(modes.desktop);
         let _ = controls.taskbar.set_checked(modes.taskbar);
+        // Linking writes the limits file, which would make an unfinished first run look finished.
+        let _ = controls.claude.set_enabled(modes.tools.is_some());
     }
     if let Some(widget) = app.get_webview_window("widget") {
         if modes.desktop {
