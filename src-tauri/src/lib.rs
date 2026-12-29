@@ -3,3 +3,5 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("위젯 창을 열 수 없습니다")
 }
+pub mod model;
+pub mod providers;
