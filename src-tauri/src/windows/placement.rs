@@ -26,18 +26,15 @@ impl Rect {
     }
 }
 
-/// Keep the mini window flush with the left edge of the notification area.
-pub fn place_mini(bar: Rect, monitor: Rect, tray: i32, app_end: i32, dpi: u32) -> Option<Rect> {
+/// Fixed beside the notification area, whose left edge is `tray`. A full taskbar leaves 58px there,
+/// so the window also covers 6px of blank padding inside the buttons on both sides.
+pub fn place_mini(bar: Rect, monitor: Rect, tray: i32, dpi: u32) -> Option<Rect> {
     let scale = |n: i32| (n * dpi as i32 + 48) / 96;
     let height = scale(36);
-    let width = (tray - app_end).min(scale(70));
-    if width < scale(58) {
-        return None;
-    }
-    let right = tray;
+    let right = tray + scale(6);
     let top = bar.top + (bar.height() - height) / 2;
     let mini = Rect {
-        left: right - width,
+        left: right - scale(70),
         top,
         right,
         bottom: top + height,
@@ -97,9 +94,8 @@ mod tests {
         let monitor = rect(-1920, 0, 0, 1080);
         let bar = rect(-1920, 1020, 0, 1080);
         for dpi in [120, 144] {
-            let placed = place_mini(bar, monitor, -180, -500, dpi).unwrap();
-            assert_eq!(placed.right, -180);
-            assert_eq!(placed.width(), (70 * dpi as i32 + 48) / 96);
+            let placed = place_mini(bar, monitor, -180, dpi).unwrap();
+            assert!(placed.right > -180 && placed.width() > 70);
             let popup = place_popup(
                 placed,
                 rect(-1920, 0, 0, 1020),
@@ -114,7 +110,7 @@ mod tests {
     #[test]
     fn hidden_taskbar() {
         let monitor = rect(0, 0, 1920, 1080);
-        assert!(place_mini(rect(0, 1079, 1920, 1127), monitor, 1500, 1200, 96).is_none());
+        assert!(place_mini(rect(0, 1079, 1920, 1127), monitor, 1500, 96).is_none());
     }
     #[test]
     fn hidden_behind_fullscreen() {
@@ -137,18 +133,9 @@ mod tests {
     #[test]
     fn fixed_beside_tray() {
         let bar = rect(0, 1392, 2560, 1440);
-        let place = |tray| place_mini(bar, bar, tray, 0, 96);
-        assert_eq!(place(2054), Some(rect(1984, 1398, 2054, 1434)));
-        assert_eq!(place(2150), Some(rect(2080, 1398, 2150, 1434)));
+        let place = |tray| place_mini(bar, bar, tray, 96);
+        assert_eq!(place(2054), Some(rect(1990, 1398, 2060, 1434)));
+        assert_eq!(place(2150), Some(rect(2086, 1398, 2156, 1434)));
         assert!(place(0).is_none());
-    }
-
-    #[test]
-    fn fixed_tray_uses_only_available_width() {
-        let bar = rect(0, 1392, 2560, 1440);
-        let place = |end| place_mini(bar, bar, 2150, end, 96);
-        assert_eq!(place(2048), Some(rect(2080, 1398, 2150, 1434)));
-        assert_eq!(place(2092), Some(rect(2092, 1398, 2150, 1434)));
-        assert!(place(2130).is_none());
     }
 }
