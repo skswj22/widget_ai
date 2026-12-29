@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 사용량 위젯 · 상세 화면</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:#e8ebef;font:12px "Segoe UI","Malgun Gothic",sans-serif}
+main{max-width:454px;margin:auto;padding:9px;background:#000;border-radius:20px;color:white;display:grid;gap:9px}
+section{display:grid;grid-template-columns:28px minmax(0,1fr);gap:9px;align-items:center;background:#151515;border-radius:16px;padding:9px}
+img{width:22px;height:22px;justify-self:center}
+img[alt=Codex]{width:20px;height:20px}
+aside{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+span{display:flex;align-items:center;gap:9px;white-space:nowrap;color:#b5b5b5}
+b{font:700 15px Consolas,monospace;color:white}
+i{flex:1;height:7px;border-radius:4px;background:linear-gradient(90deg,var(--accent) var(--v),#363636 0);mask:linear-gradient(90deg,black calc(100% - 2px),transparent 0) left center / 10% 100% repeat-x}
+small{grid-column:2;text-align:right;font-size:11px;color:#b5b5b5}
+small strong{font-weight:600;color:#d4d4d4;margin-right:9px}
+@media(max-width:430px){
+ body{padding:6px}
+
+ span{font-size:11px}
+ b{font-size:12px}
+
+}
+body{display:grid;justify-items:center;gap:14px}
+main{width:100%;margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,section[role=button]:focus-visible{outline:2px solid #4896ff;outline-offset:2px}
+section[role=button]{cursor:pointer}
+section[role=button]:hover{background:#252525}
+[hidden]{display:none!important}
+.taskbar{background:#17181c;color:#fff;font-size:13px;display:grid;grid-template-columns:auto auto;gap:3px 24px;padding:6px 12px;border-radius:7px;text-align:left}
+.taskbar b{text-align:right;font-size:14px}
+header{display:flex;align-items:center;gap:9px;padding:6px 9px}
+header span{font:24px/1 "Segoe UI";width:16px;height:26px}
+header strong{font-size:14px}
+header em{font-style:normal;background:#262626;padding:3px 7px;border-radius:7px;color:#ddd}
+header div{margin-left:auto;color:#ccc;overflow-wrap:anywhere;text-align:right}
+.panel{display:block;padding:14px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:9px}
+.row strong{font-size:13px}
+.panel i{mask-size:5% 100%;display:block;margin:9px 0 6px;height:9px}
+.panel small{display:block}
+.panel .limit+.limit{margin-top:16px}
+.panel .row+.row{margin-top:12px}
+.panel .row label{color:#bbb}
+.panel h2{font-size:13px;margin:0 0 14px}
+.panel b{font-size:15px}
+p{color:#475263;margin:0;text-align:center}
+@media(max-width:360px){header{flex-wrap:wrap}header div{width:100%}}body{gap:0;padding:20px 14px}
+p{margin-bottom:16px}
+.taskbar{cursor:default}
+.arrow{font-size:24px;line-height:34px;color:#536170}
+.graph{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;width:100%;max-width:1390px;margin-top:58px;align-items:start}
+.graph:before{content:"";position:absolute;top:-29px;left:calc((100% - 44px)/6);right:calc((100% - 44px)/6);height:2px;background:#697789}
+.graph main{position:relative;max-width:none}
+.graph main:before{content:"";position:absolute;bottom:100%;left:calc(50% - 1px);width:2px;height:29px;background:#697789}
+.graph main:nth-child(2):before{height:58px}
+.graph main:after{content:"";position:absolute;left:calc(50% - 5px);top:-8px;border:5px solid transparent;border-top:8px solid #697789}
+@media(max-width:1050px){
+ .graph{grid-template-columns:1fr;max-width:454px;margin-top:30px;padding-left:24px}
+ .graph:before{left:5px;right:auto;top:-30px;width:2px;height:calc(100% + 30px)}
+ .graph main:before,.graph main:nth-child(2):before{left:-18px;bottom:auto;top:24px;width:18px;height:2px}
+ .graph main:after{top:20px;left:-8px;border:5px solid transparent;border-left:8px solid #697789}
+}
+</style>
+<p>시안 · 계정과 한도는 예시이며 토큰은 이 PC의 12월 29일 집계입니다.</p><main aria-label="AI 사용량 예시">
+  <section style="--accent:#fff">
+    <img src="../images/logo/svg/gpt.svg" alt="Codex">
+    <aside>
+      <span>5H<i style="--v:34%"></i><b>34%</b></span>
+      <span>1W<i style="--v:18%"></i><b>18%</b></span>
+    </aside>
+    <small aria-label="Plus 플랜, 4시간 32분 후 초기화"><strong>Plus</strong>↻ 4시간 32분</small>
+  </section>
+  <section style="--accent:#d97757">
+    <img src="../images/logo/svg/claude.svg" alt="Claude">
+    <aside>
+      <span>5H<i style="--v:76%"></i><b>76%</b></span>
+      <span>1W<i style="--v:43%"></i><b>43%</b></span>
+    </aside>
+    <small aria-label="Team 플랜, 2시간 10분 후 초기화"><strong>Team</strong>↻ 2시간 10분</small>
+  </section>
+  <section style="--accent:#4896ff">
+    <img src="../images/logo/svg/agy.svg" alt="Antigravity">
+    <aside>
+      <span>5H<i style="--v:12%"></i><b>12%</b></span>
+      <span>1W<i style="--v:28%"></i><b>28%</b></span>
+    </aside>
+    <small aria-label="4시간 57분 후 초기화">↻ 4시간 57분</small>
+  </section>
+</main>
+<button class="taskbar" aria-label="작업표시줄 사용량" aria-expanded="true">
+  Codex <b>34%</b> Claude <b>76%</b>
+</button>
+<script>
+const summary=document.querySelector('main')
+const taskbar=document.querySelector('.taskbar')
+const data=[
+  {plan:'Plus',times:['4시간 32분','6일 11시간'],tokens:[13625566,65885577]},
+  {plan:'Team',times:['2시간 10분','4일 3시간'],tokens:[97029,57056330]},
+  {times:['4시간 57분','6일 22시간']}
+]
+const graph=document.createElement('div')
+graph.className='graph'
+summary.after(graph)
+summary.before(taskbar)
+taskbar.disabled=true
+taskbar.removeAttribute('aria-expanded')
+const arrow=document.createElement('div')
+arrow.className='arrow'
+arrow.textContent='↓'
+taskbar.after(arrow)
+summary.querySelectorAll('section').forEach((card,index)=>{
+  const detail=document.createElement('main')
+  graph.append(detail)
+  const logo=card.querySelector('img')
+  const info=data[index]
+  const name=logo.alt
+    const limits=Array.from(card.querySelectorAll('span'),(bar,n)=>{
+      const period=n?'1W':'5H'
+      return '<div class="limit"><div class="row"><strong>'+period+' 사용률</strong>'+bar.querySelector('b').outerHTML+'</div>'+bar.querySelector('i').outerHTML+'<small>↻ '+info.times[n]+' 후 초기화</small></div>'
+    }).join('')
+    const tokens=info.tokens?'<section class="panel"><h2>토큰 사용량</h2>'+info.tokens.map((value,n)=>
+      '<div class="row"><label>'+['오늘','어제'][n]+'</label><b>'+value.toLocaleString('ko-KR')+'</b></div>'
+    ).join('')+'</section>':''
+    detail.innerHTML='<header><button aria-label="목록으로 돌아가기">‹</button>'+logo.outerHTML+'<strong>'+name+'</strong>'+(info.plan?'<em>'+info.plan+'</em>':'')+'<div>abc***@example.com</div></header><section class="panel" style="--accent:'+card.style.getPropertyValue('--accent')+'">'+limits+'</section>'+tokens
+  detail.querySelector('button').outerHTML='<span aria-label="A안으로 돌아가기">‹</span>'
+  detail.setAttribute('aria-label',name+' 상세 화면')
+})
+</script>
+</html>

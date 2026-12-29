@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 사용량 위젯 · 시안 비교</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:32px 20px;max-width:1450px;background:#e8ebef;color:#202635;font:14px "Segoe UI","Malgun Gothic",sans-serif}
+h1{font-size:24px;margin:0 0 6px}
+p{margin:0 0 26px;color:#525d6b}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,405px),1fr));gap:24px}
+button{border:0;background:none;font:inherit;text-align:left;padding:0;cursor:pointer;color:inherit}
+button>strong{display:block;margin-bottom:8px}
+article{--muted:#b1bac9;--line:#ffffff18;--track:#ffffff16;background:#191c23;color:#f4f6fa;border-radius:15px;padding:16px;min-height:290px;box-shadow:0 4px 12px #14223c12;display:flex;flex-direction:column;justify-content:space-evenly;gap:9px;font-size:13px}
+button:hover article,button[aria-pressed=true] article{outline:3px solid #526ce3;outline-offset:3px}
+section{--c:var(--color);padding:7px 0}
+header,aside,span{display:flex;align-items:center;gap:8px}
+header{font-weight:650;font-size:14px}
+small{font-size:11px;color:var(--muted);font-weight:400;margin-left:auto}
+em{font-style:normal;color:var(--c);font-size:17px}
+aside{margin-top:8px;gap:14px}
+span{flex:1;gap:6px;font-size:11px;color:var(--muted)}
+b{font-size:12px;color:var(--c);font-variant-numeric:tabular-nums}
+i{flex:1;height:5px;border-radius:4px;background:linear-gradient(90deg,var(--c) var(--v),var(--track) 0)}
+.a section+section{border-top:1px solid var(--line)}
+.a{background:#151516}
+.a section:last-child aside,.d section:last-child aside,.j section:last-child aside{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.a section:last-child span{white-space:nowrap}
+.a section:last-child i{min-width:12px}
+.b{background:#101e2c}
+.b section,.h section{background:var(--line);border-radius:10px;padding:10px}
+.b aside,.h aside{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px}
+.b i{height:8px}
+.c{background:#24202e}
+.c section{display:grid;grid-template-columns:34% 1fr;align-items:center}
+.c header{flex-wrap:wrap;gap:4px}
+.c small{width:100%;margin:0}
+.c aside{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.c span,.d span,.g span,.j span{flex-direction:column}
+.c i{flex:none;width:44px;height:44px;border-radius:50%;background:radial-gradient(closest-side,#24202e 75%,transparent 78%),conic-gradient(var(--c) var(--v),var(--track) 0);display:grid;place-items:center}
+.d{background:#142622}
+.d i{width:100%;flex:none;height:10px;mask:repeating-linear-gradient(90deg,black 0 8%,transparent 8% 10%)}
+.d b,.g b{font-size:20px}
+.e,.h{background:#fff;color:#17233a;--muted:#5a6475;--line:#eef2f7;--track:#dce3ec}
+.e section{border-left:4px solid var(--c);padding-left:12px}
+.e aside,.f aside{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.e b,.h b{color:#17233a}
+.e i{height:3px}
+.f{background:#191621}
+.f span{position:relative;overflow:hidden;padding:8px;justify-content:space-between;border-radius:6px;background:var(--line)}
+.f i{position:absolute;inset:auto 0 0;height:3px}
+.g{background:#112339}
+.g aside{gap:5px}
+.g span{background:var(--line);padding:10px 0;border-radius:8px}
+.g i{width:70%;flex:none}
+.h{background:#fdf9f1;--line:#f3ece1}
+.h section{border-radius:3px}
+.h i{height:7px;border-radius:0}
+.k{background:#0e181d;font-family:Consolas,"Malgun Gothic",monospace}
+.k section{border-bottom:1px dashed #385059}
+.k aside{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.k i{height:7px;border-radius:0;mask:repeating-linear-gradient(90deg,black 0 3px,transparent 3px 5px)}
+.j{background:#222530}
+.j aside{gap:6px}
+.j span{position:relative;isolation:isolate;overflow:hidden;background:var(--line);border-radius:6px;padding:9px 0}
+.j i{position:absolute;bottom:0;left:0;width:100%;height:var(--v);background:var(--c);opacity:.25;z-index:-1}
+.j b{font-size:17px}
+.l,.m,.n{font-family:Consolas,"Malgun Gothic",monospace;background:#0b151c}
+.l section,.m section,.n section{border:1px solid #ffffff1c;background:#16232c;border-radius:9px;padding:10px}
+.l aside,.m aside,.n aside{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+.l i,.m i,.n i{height:8px;border-radius:0;mask:repeating-linear-gradient(90deg,black 0 4px,transparent 4px 6px)}
+.l header{border-bottom:1px dashed #ffffff30;padding-bottom:6px}
+.m{background:#10161d}
+.m section{border-left:3px solid var(--c);border-radius:4px;background:#1c242d}
+.m header:before{content:">";color:var(--c)}
+.m em{display:none}
+.m span{display:grid;grid-template-columns:1fr auto;gap:4px}
+.m i{grid-row:2;grid-column:1/-1;height:5px}
+.m b{font-size:15px}
+.n{background:#0e1916;--muted:#afc8be}
+.n section{background:#12241f;border-color:#34554a}
+.n header{color:var(--c)}
+.n span{display:grid;grid-template-columns:1fr auto;gap:4px}
+.n i{grid-row:2;grid-column:1/-1;background:none;mask:none;overflow:hidden;height:14px;white-space:nowrap;font:12px/14px Consolas,monospace;color:#52746b}
+.n i:before,.n i:after{content:"||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||";position:absolute;inset:0}
+.n i{position:relative}
+.n i:after{color:var(--c);width:var(--v);overflow:hidden}
+@media(max-width:430px){body{padding:14px 8px}article{padding:10px}aside{gap:5px}span{gap:3px}}
+</style>
+<h1>AI 사용량 위젯</h1>
+<p>모든 시안은 같은 예시 사용률을 표시합니다. 마음에 드는 시안을 눌러 선택하세요.</p>
+<main></main>
+<script>
+const tools=[
+ ['Codex','✧','#69dcca','4시간 32분',[34,18]],
+ ['Claude','✳','#ffab78','2시간 10분',[76,43]],
+ ['Antigravity','▲','#90b5ff','4시간 57분',[12,28,55,31]]
+]
+const titles=['한 줄 게이지','카드형','원형 게이지','분할 눈금','라이트 목록','미니 진행표','숫자 중심','웜 라이트','터미널','세로 막대','터미널 카드','명령줄 카드','문자 눈금 카드']
+for(const [index,title] of titles.entries()){
+ const mode='abcdefghkjlmn'[index]
+ const button=document.createElement('button')
+ button.setAttribute('aria-pressed','false')
+ button.innerHTML='<strong>'+String(index+1).padStart(2,'0')+'　'+title+'</strong><article class="'+mode+'">'+tools.map(([name,symbol,color,time,values])=>{
+ const bars=values.map((value,n)=>{
+ const label=(values.length===4?(n<2?'Gemini ':'GPT·Claude '):'')+(n%2?'주간':'5h')
+ const number='<b>'+value+'%</b>'
+ const bar='<i style="--v:'+value+'%">'+(mode==='c'?number:'')+'</i>'
+ return '<span>'+label+bar+(mode==='c'?'':number)+'</span>'
+ }).join('')
+ return '<section style="--color:'+color+'"><header><em>'+symbol+'</em>'+name+'<small>'+time+' 후 초기화</small></header><aside>'+bars+'</aside></section>'
+ }).join('')+'</article>'
+ button.onclick=()=>button.setAttribute('aria-pressed',button.getAttribute('aria-pressed')==='false')
+ document.querySelector('main').append(button)
+}
+document.querySelector('.l').parentElement.scrollIntoView({block:'start'})
+</script>
+</html>
