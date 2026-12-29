@@ -93,6 +93,10 @@ fn json(program: &str, args: &[&str]) -> Option<Value> {
 }
 
 pub fn collect(tool: Tool, now: i64) -> Reading {
+    collect_with_identity(tool, now).0
+}
+pub(crate) fn collect_with_identity(tool: Tool, now: i64) -> (Reading, Option<u64>) {
+    let mut key = None;
     let mut reading = Reading::empty(tool);
     let account = match tool {
         Tool::Codex => codex::account(),
@@ -102,7 +106,10 @@ pub fn collect(tool: Tool, now: i64) -> Reading {
     if let Some(account) = account {
         reading.email = account.email;
         reading.plan = account.plan;
-        let _ = account.account;
+        key = Some(std::hash::BuildHasher::hash_one(
+            &std::hash::BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::new(),
+            &account.account,
+        ));
     }
     (reading.five, reading.week) = match tool {
         Tool::Codex => codex::recent(now),
@@ -113,7 +120,7 @@ pub fn collect(tool: Tool, now: i64) -> Reading {
             .map(|data| agy::limits(&data, now))
             .unwrap_or_default(),
     };
-    reading
+    (reading, key)
 }
 #[cfg(test)]
 mod tests {

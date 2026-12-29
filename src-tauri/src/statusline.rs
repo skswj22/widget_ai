@@ -60,13 +60,16 @@ pub fn save_limits(path: &Path, input: &[u8], now: i64) -> io::Result<()> {
 }
 
 pub fn read_limits(path: &Path, now: i64) -> (Option<Limit>, Option<Limit>) {
+    read_since(path, now, 0)
+}
+pub(crate) fn read_since(path: &Path, now: i64, after: i64) -> (Option<Limit>, Option<Limit>) {
     let Some(data) = fs::read(path)
         .ok()
         .and_then(|s| serde_json::from_slice::<Observed>(&s).ok())
     else {
         return (None, None);
     };
-    if data.at > now {
+    if data.at > now || data.at <= after {
         return (None, None);
     }
     let checked = |limit: Option<Limit>| limit.and_then(|v| valid_limit(v.used, v.reset_at, now));
