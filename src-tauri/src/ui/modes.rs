@@ -160,6 +160,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         current.modes = modes.clone();
         current.saved = modes.clone();
     }
+    crate::usage::refresh::choose(app, modes.tools.clone().unwrap_or_default());
     let desktop = CheckMenuItem::with_id(
         app,
         "desktop",

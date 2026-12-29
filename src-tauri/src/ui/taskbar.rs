@@ -1,5 +1,5 @@
 use super::placement::{Placement, Rect, is_fullscreen, place_mini};
-use crate::usage::refresh::Snapshot;
+use crate::usage::{model::Tool, refresh::Snapshot};
 use std::{
     cell::RefCell,
     mem::size_of,
@@ -19,9 +19,12 @@ use windows::{
     core::{Result, w},
 };
 
+/// The first two chosen tools and how much of their 5-hour limit is used.
+type Rows = [Option<(Tool, Option<f64>)>; 2];
+
 #[derive(Default, Clone)]
 pub struct Mini {
-    data: Arc<Mutex<[Option<f64>; 2]>>,
+    data: Arc<Mutex<Rows>>,
     visible: Arc<AtomicBool>,
     bounds: Arc<Mutex<Option<(Rect, Rect)>>>,
 }
@@ -38,13 +41,24 @@ impl Mini {
             *value = snapshot
                 .readings
                 .get(index)
-                .and_then(|r| r.five)
-                .map(|v| v.used);
+                .map(|r| (r.tool, r.five.map(|v| v.used)));
         }
     }
 }
 
-// Never empty: DrawTextW reads the pointer even at length 0, and an empty Vec has no valid one.
+fn row(data: Option<(Tool, Option<f64>)>) -> (&'static str, String) {
+    let Some((tool, used)) = data else {
+        return ("-", String::new());
+    };
+    let label = match tool {
+        Tool::Codex => "Codex",
+        Tool::Claude => "Claude",
+        // "Antigravity" does not fit.
+        Tool::Agy => "agy",
+    };
+    (label, percent(used))
+}
+
 fn percent(used: Option<f64>) -> String {
     used.map_or_else(|| "—".into(), |v| format!("{}%", v.round()))
 }
@@ -183,16 +197,13 @@ fn text_pixel(pixel: u32, light: bool) -> u32 {
     (coverage << 24) | (color * 0x01_0101)
 }
 
-fn draw(hwnd: HWND, width: i32, height: i32, mut values: [Option<f64>; 2]) {
+fn draw(hwnd: HWND, width: i32, height: i32, data: Rows) {
     unsafe {
         let dpi = GetDpiForWindow(hwnd) as i32;
-        // The width has no room for decimals, and "Claude 100%" barely fits.
-        values = values.map(|v| v.map(f64::trunc));
-        let left = if values[1].is_some_and(|v| v >= 100.) {
-            4
-        } else {
-            6
-        };
+        let rows = data.map(|d| row(d.map(|(tool, used)| (tool, used.map(f64::trunc)))));
+        // "Claude 100%" barely fits.
+        let tight = rows.iter().any(|r| r.0 == "Claude" && r.1 == "100%");
+        let left = if tight { 4 } else { 6 };
         let scale = |n: i32| (n * dpi + 48) / 96;
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -232,29 +243,22 @@ fn draw(hwnd: HWND, width: i32, height: i32, mut values: [Option<f64>; 2]) {
         let old_font = SelectObject(dc, font.into());
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, COLORREF(0xffffff));
-        for (index, label) in ["Codex", "Claude"].iter().enumerate() {
+        for (index, (label, value)) in rows.iter().enumerate() {
             let index = index as i32;
-            let mut row = RECT {
+            let mut area = RECT {
                 left: scale(left),
                 top: index * height / 2,
                 right: width,
                 bottom: (index + 1) * height / 2,
             };
             let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP;
-            DrawTextW(
-                dc,
-                &mut label.encode_utf16().collect::<Vec<_>>(),
-                &mut row,
-                flags | DT_LEFT,
-            );
-            DrawTextW(
-                dc,
-                &mut percent(values[index as usize])
-                    .encode_utf16()
-                    .collect::<Vec<_>>(),
-                &mut row,
-                flags | DT_RIGHT,
-            );
+            for (text, side) in [(*label, DT_LEFT), (value.as_str(), DT_RIGHT)] {
+                let mut text: Vec<_> = text.encode_utf16().collect();
+                // DrawTextW reads the pointer even at length 0, and an empty Vec has no valid one.
+                if !text.is_empty() {
+                    DrawTextW(dc, &mut text, &mut area, flags | side);
+                }
+            }
         }
         let _ = GdiFlush();
         let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (width * height) as usize);
@@ -374,10 +378,7 @@ fn run(app: AppHandle, mini: Mini) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usage::{
-        model::{Limit, Reading, Tool},
-        refresh::Snapshot,
-    };
+    use crate::usage::model::{Limit, Reading};
     #[test]
     fn transparent_but_clickable() {
         assert_eq!(text_pixel(0, false), 0x0100_0000);
@@ -388,8 +389,7 @@ mod tests {
     #[test]
     fn unknown_is_dash_not_zero() {
         let mini = Mini::default();
-        let shown = |mini: &Mini| mini.data.lock().unwrap().map(percent);
-        assert_eq!(shown(&mini), ["—", "—"]);
+        let shown = |mini: &Mini| mini.data.lock().unwrap().map(|data| row(data).1);
         let mut codex = Reading::empty(Tool::Codex);
         codex.five = Some(Limit {
             used: 0.,
@@ -403,6 +403,39 @@ mod tests {
         assert_eq!(
             [3.6, 0.4, 94.5].map(|v| percent(Some(v))),
             ["4%", "0%", "95%"]
+        );
+    }
+    #[test]
+    fn rows_follow_order() {
+        let shown = |readings: Vec<Reading>| {
+            let mini = Mini::default();
+            mini.update_mini(&Snapshot {
+                revision: 1,
+                readings,
+            });
+            let rows = mini.data.lock().unwrap().map(row);
+            rows.map(|(label, value)| format!("{label} {value}"))
+        };
+        let used = |tool, used| {
+            let mut reading = Reading::empty(tool);
+            reading.five = Some(Limit {
+                used,
+                reset_at: None,
+            });
+            reading
+        };
+        assert_eq!(shown(vec![used(Tool::Agy, 3.6)]), ["agy 4%", "- "]);
+        assert_eq!(
+            shown(vec![used(Tool::Claude, 99.5), Reading::empty(Tool::Codex)]),
+            ["Claude 100%", "Codex —"]
+        );
+        assert_eq!(
+            shown(vec![
+                used(Tool::Codex, 1.),
+                used(Tool::Agy, 2.),
+                used(Tool::Claude, 3.)
+            ]),
+            ["Codex 1%", "agy 2%"]
         );
     }
 }
