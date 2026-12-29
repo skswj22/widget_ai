@@ -14,7 +14,7 @@ Orca를 설치하거나 실행하지 않아도 동작해야 한다. 계정 전�
 
 [오프라인 HTML](widget-ai-stack.html) · [밝은 테마 PNG](widget-ai-stack.png) · [어두운 테마 PNG](widget-ai-stack-dark.png)
 
-파란 선은 사용량 데이터의 흐름이고 회색 선은 화면 이동이다. Claude Team의 상태줄 한도는 구현 초기에 Orca 없이 검증한다. 상세 화면의 토큰은 Codex와 Claude에만 표시한다.
+파란 선은 사용량 데이터의 흐름이고 회색 선은 화면 이동이다. Claude Team의 상태줄 한도는 Orca를 거치지 않고 조회했다. 상세 화면의 토큰은 Codex와 Claude에만 표시한다.
 
 ## 화면과 이동
 
@@ -50,12 +50,12 @@ Codex와 Claude 이름을 두 줄로 놓고 5H 사용률을 오른쪽에 맞춘�
 | 도구 | 계정과 플랜 | 한도와 초기화 | 일별 토큰 |
 | --- | --- | --- | --- |
 | Codex | app-server의 account/read에서 이메일과 Plus 확인 | 세션 JSONL의 token_count → rate_limits에서 5H·1W 확인 | 세션과 보관 세션에서 누적 total_tokens의 증가분 집계 |
-| Claude Code | claude auth status --json에서 이메일과 Team 확인 | Orca에서 5H·1W 값을 교차 확인했다. 독립 조회 경로는 아래 참조 | 프로젝트 JSONL에서 메시지 ID별 마지막 usage를 집계 |
+| Claude Code | claude auth status --json에서 이메일과 Team 확인 | Claude Code 상태줄에서 5H·1W 사용률과 초기화 시각 확인 | 프로젝트 JSONL에서 메시지 ID별 마지막 usage를 집계 |
 | agy | agy login --status에서 로그인 이메일 확인. 플랜 미확인 | agy usage --json의 Gemini Models에서 5h와 weekly의 remaining_fraction과 reset_time 확인 | 일별 집계 미확인. 화면에서 생략 |
 
 agy 사용률은 (1 − remaining_fraction) × 100으로 계산한다. CLI 명령 자체의 토큰 수를 일별 사용량으로 쓰지 않는다.
 
-Claude는 [dr-jun/claude-statusline의 Windows 구현](https://github.com/dr-jun/claude-statusline/blob/main/scripts/awesome-statusline-windows.ps1)을 참고한다. 이 PC의 awesome-statusline.ps1에도 같은 필드 처리 코드가 있다. Claude Code의 [공식 상태줄 입력](https://code.claude.com/docs/en/statusline)의 rate_limits.five_hour와 seven_day에서 used_percentage와 resets_at을 제공할 수 있다. 문서에는 Team이 명시되지 않아 현재 계정에서 두 필드가 들어오는지 별도 확인이 필요하다. 제안하는 방식은 기존 상태줄에 전달되는 JSON을 받아 5H·1W 사용률과 초기화 시각, 수집 시각만 위젯에 전달하는 것이다. 기존 상태줄의 출력과 동작을 보존하고 전체 입력 JSON은 저장하지 않는다. 실행 중인 세션이 없으면 최근 확인 시각을 기준으로 값의 유효성을 판단한다. 세션 로그의 rate_limit_info만으로는 두 사용률을 확인하지 못했다. Orca 출력은 비교 자료로만 사용한다. 독립 조회를 우선 검증하고 값이 없으면 미확인으로 표시한다.
+Claude는 [dr-jun/claude-statusline의 Windows 구현](https://github.com/dr-jun/claude-statusline/blob/main/scripts/awesome-statusline-windows.ps1)을 참고한다. 이 PC의 awesome-statusline.ps1에도 같은 필드 처리 코드가 있다. Claude Code의 [공식 상태줄 입력](https://code.claude.com/docs/en/statusline)의 rate_limits.five_hour와 seven_day에서 used_percentage와 resets_at을 제공할 수 있다. 이 PC의 Team 계정에서 첫 응답 후 두 필드가 모두 전달되는 것을 확인했다. [실증 결과](../../01-requirements.md#claude-team-한도-실증)를 참고한다. 제안하는 방식은 기존 상태줄에 전달되는 JSON을 받아 5H·1W 사용률과 초기화 시각, 수집 시각만 위젯에 전달하는 것이다. 기존 상태줄의 출력과 동작을 보존하고 전체 입력 JSON은 저장하지 않는다. 실행 중인 세션이 없으면 최근 확인 시각을 기준으로 값의 유효성을 판단한다. 세션 로그의 rate_limit_info만으로는 두 사용률을 확인하지 못했다. Orca 출력은 비교 자료로만 사용한다. 값이 없으면 미확인으로 표시한다.
 
 오늘과 어제의 기준은 PC 현지 자정이다. 토큰은 이 PC에 남은 기록의 합계이며 다른 기기나 삭제된 기록은 포함하지 않는다. 이전 기록과 현재 계정의 일치 여부는 확인되지 않았다. Claude는 입력, 캐시 생성, 캐시 읽기, 출력을 합산한다. Codex는 누적값을 중복 합산하지 않는다.
 
@@ -75,7 +75,7 @@ Claude는 [dr-jun/claude-statusline의 Windows 구현](https://github.com/dr-jun
 - 작업표시줄과 A안의 같은 5H 값이 일치하고, 클릭과 뒤로 가기로 원하는 화면을 찾을 수 있다.
 - 세 도구 모두 0%, 부분 사용, 100%, 미확인 상태를 구별한다. A안 10칸과 상세 20칸의 비율이 일치한다.
 - 이메일 길이와 관계없이 별표는 세 개다. 계정 변경 뒤에는 이전 계정의 값이 새 이메일과 함께 나타나지 않는다.
-- Orca를 종료한 상태에서도 각 도구의 조회 경로를 검증한다. 특히 Claude Team의 두 한도와 초기화 시간을 실제 값과 대조한다.
+- Orca를 종료한 상태에서도 각 도구의 조회 경로를 검증한다. Claude Team은 이미 확인한 상태줄 입력이 위젯에 정확히 전달되는지 대조한다.
 - 작업표시줄 자동 숨김, 모니터 변경, Windows 배율 변경, Explorer 재시작 후 위젯 위치와 클릭 영역을 확인한다.
 
 ## 보류
