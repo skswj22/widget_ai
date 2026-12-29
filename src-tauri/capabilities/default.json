@@ -1,5 +1,12 @@
 {
   "identifier": "default",
-  "windows": ["widget"],
-  "permissions": ["core:default", "core:window:allow-set-size"]
+  "windows": [
+    "widget",
+    "popup"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-size",
+    "core:window:allow-start-dragging"
+  ]
 }

@@ -1,0 +1,416 @@
+use crate::windows::{
+    Mini,
+    placement::{Rect, Size, place_popup},
+};
+use ::windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::Path, path::PathBuf, sync::Mutex, time::Duration};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, Window, WindowEvent, Wry,
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::TrayIconBuilder,
+};
+
+const MARGIN: i32 = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Modes {
+    pub desktop: bool,
+    pub taskbar: bool,
+    pub position: Option<(i32, i32)>,
+}
+impl Default for Modes {
+    fn default() -> Self {
+        Self {
+            desktop: true,
+            taskbar: true,
+            position: None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Action {
+    FocusDesktop,
+    OpenPopup,
+    ClosePopup,
+}
+
+pub fn on_mini_click(desktop_visible: bool, popup_visible: bool, activated: bool) -> Action {
+    if popup_visible {
+        Action::ClosePopup
+    } else if desktop_visible && activated {
+        Action::FocusDesktop
+    } else {
+        Action::OpenPopup
+    }
+}
+
+/// Keeps the window inside the work area it overlaps most, or the first one if its monitor is gone.
+pub fn restore_position(
+    saved: Option<(i32, i32)>,
+    size: Size,
+    areas: &[Rect],
+) -> Option<(i32, i32)> {
+    let first = areas.first()?;
+    let (x, y) = saved.unwrap_or((
+        first.right - size.width - MARGIN,
+        first.bottom - size.height - MARGIN,
+    ));
+    let overlap = |a: &&Rect| {
+        let w = a.right.min(x + size.width) - a.left.max(x);
+        let h = a.bottom.min(y + size.height) - a.top.max(y);
+        i64::from(w.max(0)) * i64::from(h.max(0))
+    };
+    // max_by_key keeps the last of equal items, so reverse to prefer the first area.
+    let area = areas.iter().rev().max_by_key(overlap)?;
+    Some((
+        x.min(area.right - size.width).max(area.left),
+        y.min(area.bottom - size.height).max(area.top),
+    ))
+}
+
+fn location() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("widget_ai/modes.json"))
+}
+
+fn load(path: &Path) -> Modes {
+    fs::read(path)
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default()
+}
+
+fn save(path: &Path, modes: &Modes) -> io::Result<()> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer(&mut temp, modes)?;
+    temp.persist(path)?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct Current {
+    modes: Modes,
+    saved: Modes,
+    // Where the app itself last put the desktop widget. Such moves are not the user's choice.
+    placed: Option<(i32, i32)>,
+}
+#[derive(Default)]
+pub struct Shared(Mutex<Current>);
+impl Shared {
+    fn modes(&self) -> Modes {
+        self.0.lock().unwrap().modes
+    }
+    fn flush(&self) {
+        let mut current = self.0.lock().unwrap();
+        if current.modes != current.saved
+            && location().is_some_and(|path| save(&path, &current.modes).is_ok())
+        {
+            current.saved = current.modes;
+        }
+    }
+}
+
+struct Controls {
+    menu: Menu<Wry>,
+    desktop: CheckMenuItem<Wry>,
+    taskbar: CheckMenuItem<Wry>,
+}
+
+pub fn start(app: &AppHandle) -> tauri::Result<()> {
+    let modes = location().map(|path| load(&path)).unwrap_or_default();
+    {
+        let shared = app.state::<Shared>();
+        let mut current = shared.0.lock().unwrap();
+        current.modes = modes;
+        current.saved = modes;
+    }
+    let desktop = CheckMenuItem::with_id(
+        app,
+        "desktop",
+        "바탕화면 위젯",
+        true,
+        modes.desktop,
+        None::<&str>,
+    )?;
+    let taskbar = CheckMenuItem::with_id(
+        app,
+        "taskbar",
+        "작업표시줄 위젯",
+        true,
+        modes.taskbar,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
+    let line = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&desktop, &taskbar, &line, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("AI 사용량")
+        .menu(&menu);
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    app.manage(Controls {
+        menu,
+        desktop,
+        taskbar,
+    });
+    apply(app);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            // Dragging reports every step, so write at most once a second.
+            std::thread::sleep(Duration::from_secs(1));
+            handle.state::<Shared>().flush();
+        }
+    });
+    Ok(())
+}
+
+fn apply(app: &AppHandle) {
+    let modes = app.state::<Shared>().modes();
+    app.state::<Mini>().set_visible(modes.taskbar);
+    if let Some(controls) = app.try_state::<Controls>() {
+        let _ = controls.desktop.set_checked(modes.desktop);
+        let _ = controls.taskbar.set_checked(modes.taskbar);
+    }
+    if let Some(widget) = app.get_webview_window("widget") {
+        if modes.desktop {
+            place_desktop(&widget);
+            let _ = widget.show();
+        } else {
+            let _ = widget.hide();
+        }
+    }
+    if !modes.taskbar {
+        hide_popup(app);
+    }
+}
+
+fn change(app: &AppHandle, edit: impl FnOnce(&mut Modes)) {
+    edit(&mut app.state::<Shared>().0.lock().unwrap().modes);
+    apply(app);
+}
+
+pub fn on_menu(app: &AppHandle, id: &str) {
+    match id {
+        "desktop" => change(app, |m| m.desktop = !m.desktop),
+        "taskbar" => change(app, |m| m.taskbar = !m.taskbar),
+        "quit" => {
+            app.state::<Shared>().flush();
+            app.exit(0)
+        }
+        _ => {}
+    }
+}
+
+fn size(window: &WebviewWindow) -> Option<Size> {
+    let size = window.outer_size().ok()?;
+    Some(Size {
+        width: size.width as i32,
+        height: size.height as i32,
+    })
+}
+
+fn place_desktop(widget: &WebviewWindow) {
+    let shared = widget.state::<Shared>();
+    let mut monitors = widget.available_monitors().unwrap_or_default();
+    // The primary monitor always starts at the origin.
+    monitors.sort_by_key(|m| (m.position().x, m.position().y) != (0, 0));
+    let areas: Vec<_> = monitors
+        .iter()
+        .map(|m| {
+            let area = m.work_area();
+            Rect {
+                left: area.position.x,
+                top: area.position.y,
+                right: area.position.x + area.size.width as i32,
+                bottom: area.position.y + area.size.height as i32,
+            }
+        })
+        .collect();
+    let Some(next) =
+        size(widget).and_then(|size| restore_position(shared.modes().position, size, &areas))
+    else {
+        return;
+    };
+    // Release the lock first: moving the window reports back to on_window_event.
+    shared.0.lock().unwrap().placed = Some(next);
+    let _ = widget.set_position(PhysicalPosition::new(next.0, next.1));
+}
+
+fn anchor_popup(popup: &WebviewWindow) {
+    if let (Some((anchor, area)), Some(size)) = (popup.state::<Mini>().bounds(), size(popup)) {
+        let r = place_popup(anchor, area, size);
+        let _ = popup.set_position(PhysicalPosition::new(r.left, r.top));
+    }
+}
+
+fn activate(window: &WebviewWindow) -> bool {
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let _ = window.unminimize();
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        GetForegroundWindow() == hwnd
+    }
+}
+
+fn hide_popup(app: &AppHandle) {
+    if let Some(popup) = app.get_webview_window("popup")
+        && popup.is_visible().unwrap_or(false)
+    {
+        let _ = popup.hide();
+        let _ = app.emit_to("popup", "popup-closed", ());
+    }
+}
+
+/// Runs on the main thread, after the user clicks the taskbar window.
+pub fn mini_click(app: &AppHandle) {
+    let (Some(widget), Some(popup)) = (
+        app.get_webview_window("widget"),
+        app.get_webview_window("popup"),
+    ) else {
+        return;
+    };
+    let popup_visible = popup.is_visible().unwrap_or(false);
+    let desktop_visible = widget.is_visible().unwrap_or(false);
+    let activated = !popup_visible && desktop_visible && activate(&widget);
+    match on_mini_click(desktop_visible, popup_visible, activated) {
+        Action::FocusDesktop => {}
+        Action::ClosePopup => hide_popup(app),
+        Action::OpenPopup => {
+            anchor_popup(&popup);
+            let _ = popup.show();
+            activate(&popup);
+        }
+    }
+}
+
+/// Also runs on the main thread. The popup owns the menu so the desktop widget is not raised.
+pub fn mini_menu(app: &AppHandle) {
+    if let Some(popup) = app.get_webview_window("popup") {
+        let _ = popup.popup_menu(&app.state::<Controls>().menu);
+    }
+}
+
+#[tauri::command]
+pub fn close_popup(app: AppHandle) {
+    hide_popup(&app)
+}
+
+// Async keeps the modal menu loop out of the webview callback.
+#[tauri::command(async)]
+pub fn show_menu(window: WebviewWindow) {
+    let _ = window.popup_menu(&window.state::<Controls>().menu);
+}
+
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    let app = window.app_handle();
+    let Some(view) = app.get_webview_window(window.label()) else {
+        return;
+    };
+    match (window.label(), event) {
+        ("widget", WindowEvent::Moved(_)) => {
+            if view.is_minimized().unwrap_or(true) || !view.is_visible().unwrap_or(false) {
+                return;
+            }
+            // Read the live position: a queued event may carry one from before the restore.
+            let Ok(now) = view.outer_position().map(|p| (p.x, p.y)) else {
+                return;
+            };
+            let shared = app.state::<Shared>();
+            let mut current = shared.0.lock().unwrap();
+            if current.placed != Some(now) {
+                current.placed = None;
+                current.modes.position = Some(now);
+            }
+        }
+        // Details are taller than the summary. Keep both inside the screen.
+        ("widget", WindowEvent::Resized(_)) => {
+            if !view.is_minimized().unwrap_or(true) {
+                place_desktop(&view)
+            }
+        }
+        ("widget", WindowEvent::CloseRequested { api, .. }) => {
+            api.prevent_close();
+            change(app, |m| m.desktop = false);
+        }
+        ("popup", WindowEvent::Resized(_)) => anchor_popup(&view),
+        ("popup", WindowEvent::CloseRequested { api, .. }) => {
+            api.prevent_close();
+            hide_popup(app);
+        }
+        // Focus also moves between the window and its webview, so ask Windows who is in front.
+        ("popup", WindowEvent::Focused(false))
+            if view
+                .hwnd()
+                .is_ok_and(|hwnd| unsafe { GetForegroundWindow() } != hwnd) =>
+        {
+            hide_popup(app)
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SIZE: Size = Size {
+        width: 454,
+        height: 240,
+    };
+    const MAIN: Rect = Rect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1032,
+    };
+    const LEFT: Rect = Rect {
+        left: -1920,
+        top: 0,
+        right: 0,
+        bottom: 1080,
+    };
+
+    #[test]
+    fn click_routes() {
+        assert_eq!(on_mini_click(true, false, true), Action::FocusDesktop);
+        assert_eq!(on_mini_click(true, false, false), Action::OpenPopup);
+        assert_eq!(on_mini_click(false, false, false), Action::OpenPopup);
+        for desktop in [true, false] {
+            assert_eq!(on_mini_click(desktop, true, false), Action::ClosePopup);
+        }
+    }
+    #[test]
+    fn restore_keeps_window_on_screen() {
+        let both = [MAIN, LEFT];
+        let saved = Some((-1000, 300));
+        assert_eq!(restore_position(saved, SIZE, &both), saved);
+        assert_eq!(restore_position(saved, SIZE, &[MAIN]), Some((0, 300)));
+        let low = Some((1800, 1000));
+        assert_eq!(restore_position(low, SIZE, &both), Some((1466, 792)));
+        assert_eq!(restore_position(None, SIZE, &both), Some((1450, 776)));
+        assert_eq!(restore_position(saved, SIZE, &[]), None);
+    }
+    #[test]
+    fn modes_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("widget_ai/modes.json");
+        assert_eq!(load(&path), Modes::default());
+        let modes = Modes {
+            desktop: false,
+            taskbar: true,
+            position: Some((-20, 40)),
+        };
+        save(&path, &modes).unwrap();
+        assert_eq!(load(&path), modes);
+        fs::write(&path, "bad").unwrap();
+        assert_eq!(load(&path), Modes::default());
+    }
+}

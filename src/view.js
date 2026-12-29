@@ -99,7 +99,11 @@ export function render(root, snapshot, selectedTool, nowSeconds, select) {
   const reading = snapshot.readings.find(item => item.tool === selectedTool)
   if (reading) {
     details(root, reading, nowSeconds, select)
-    root.onkeydown = event => { if (event.key === 'Escape') select(null) }
+    root.onkeydown = event => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      select(null)
+    }
     root.querySelector('header button').focus({ preventScroll: true })
   } else {
     root.onkeydown = null

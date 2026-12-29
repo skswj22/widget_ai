@@ -56,3 +56,46 @@ test('detail_and_back', async ({ page }) => {
   await page.getByRole('button', { name: '뒤로' }).click()
   await expect(page.locator('.card')).toHaveCount(3)
 })
+
+test.describe('app window', () => {
+  const calls = page => page.evaluate(() => window.calls.map(([cmd]) => cmd))
+
+  async function open(page, label) {
+    await page.addInitScript(({ snapshot, label }) => {
+      window.calls = []
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label }, currentWebview: { label, windowLabel: label } },
+        transformCallback: () => 1,
+        invoke: async (cmd, args) => {
+          window.calls.push([cmd, args])
+          return cmd === 'snapshot' ? snapshot : null
+        }
+      }
+    }, { snapshot, label })
+    await page.goto('/')
+    await expect(page.locator('.card')).toHaveCount(3)
+  }
+
+  test('popup_escape', async ({ page }) => {
+    await open(page, 'popup')
+    await page.getByRole('button', { name: 'Codex 상세 보기' }).click()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.card')).toHaveCount(3)
+    expect(await calls(page)).not.toContain('close_popup')
+    await page.keyboard.press('Escape')
+    expect(await calls(page)).toContain('close_popup')
+  })
+
+  test('drag_is_not_click', async ({ page }) => {
+    await open(page, 'widget')
+    const box = await page.locator('.card').first().boundingBox()
+    await page.mouse.move(box.x + 60, box.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 62, box.y + 10)
+    expect(await calls(page)).not.toContain('plugin:window|start_dragging')
+    await page.mouse.move(box.x + 90, box.y + 10)
+    expect(await calls(page)).toContain('plugin:window|start_dragging')
+    await page.keyboard.press('Escape')
+    expect(await calls(page)).not.toContain('close_popup')
+  })
+})

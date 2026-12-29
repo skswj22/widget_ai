@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -155,12 +155,14 @@ fn reposition(hwnd: HWND, reset: bool) {
     };
     unsafe {
         if let Some((r, _)) = next {
-            // Activating the taskbar raises it above this window.
+            // Activating the taskbar raises it above this window. Menus may still cover it.
             let center = POINT {
                 x: (r.left + r.right) / 2,
                 y: (r.top + r.bottom) / 2,
             };
-            if changed || !IsWindowVisible(hwnd).as_bool() || WindowFromPoint(center) != hwnd {
+            let behind = FindWindowW(w!("Shell_TrayWnd"), None)
+                .is_ok_and(|tray| GetAncestor(WindowFromPoint(center), GA_ROOT) == tray);
+            if changed || !IsWindowVisible(hwnd).as_bool() || behind {
                 let _ = SetWindowPos(
                     hwnd,
                     Some(HWND_TOPMOST),
@@ -240,6 +242,14 @@ fn paint(hwnd: HWND) {
     }
 }
 
+fn on_main(run: fn(&AppHandle)) {
+    let app = STATE.with_borrow(|state| state.as_ref().map(|s| s.app.clone()));
+    if let Some(app) = app {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || run(&handle));
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let restart = STATE.with_borrow(|s| s.as_ref().is_some_and(|s| message == s.restart));
     if restart || message == WM_DISPLAYCHANGE || message == WM_DPICHANGED {
@@ -249,11 +259,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     match message {
         WM_TIMER => reposition(hwnd, false),
         WM_PAINT => paint(hwnd),
-        WM_LBUTTONUP => STATE.with_borrow(|state| {
-            if let Some(s) = state.as_ref() {
-                let _ = s.app.emit("mini-click", ());
-            }
-        }),
+        WM_LBUTTONUP => on_main(crate::modes::mini_click),
+        WM_RBUTTONUP => on_main(crate::modes::mini_menu),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         _ => return unsafe { DefWindowProcW(hwnd, message, w, l) },
     }
