@@ -83,7 +83,7 @@ function details(root, reading, now, select) {
   if (reading.tool !== 'agy') {
     const tokens = element('section', null, 'panel tokens')
     tokens.append(element('h2', '토큰 사용량'))
-    for (const [key, label] of [['today', '오늘'], ['yesterday', '어제']]) {
+    for (const [key, label] of [['today', '오늘'], ['week', '주간']]) {
       const row = element('div', null, 'row')
       row.append(element('span', label), element('b', reading.tokens?.[key]?.toLocaleString('ko-KR') ?? '—'))
       tokens.append(row)

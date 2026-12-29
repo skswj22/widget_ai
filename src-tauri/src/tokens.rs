@@ -1,5 +1,5 @@
 use crate::model::{Daily, Tool};
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Days, Local, NaiveDate};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -120,7 +120,7 @@ impl TokenIndex {
             Tool::Agy => return None,
         };
         let today = now.date_naive();
-        let yesterday = today.pred_opt()?;
+        let first = today.checked_sub_days(Days::new(6))?;
         let mut files = Vec::new();
         for dir in dirs {
             crate::providers::jsonl_files(&root.join(dir), &mut files);
@@ -133,15 +133,21 @@ impl TokenIndex {
         let mut seen = std::collections::HashSet::new();
         for path in files {
             if crate::providers::last_event(&path)
-                .is_some_and(|t| t.with_timezone(&Local).date_naive() < yesterday)
+                .is_some_and(|t| t.with_timezone(&Local).date_naive() < first)
             {
                 continue;
             }
             let usage = self.files.entry(path.clone()).or_default();
-            usage.update(tool, &path, yesterday).ok()?;
+            usage.update(tool, &path, first).ok()?;
             seen.insert(path);
             daily.today += usage.days.get(&today).copied().unwrap_or(0);
-            daily.yesterday += usage.days.get(&yesterday).copied().unwrap_or(0);
+            // Unchanged files keep days that have since left the week.
+            daily.week += usage
+                .days
+                .iter()
+                .filter(|(day, _)| **day >= first)
+                .map(|(_, n)| n)
+                .sum::<u64>();
             for (id, item) in &usage.messages {
                 if messages
                     .get(id)
@@ -155,8 +161,8 @@ impl TokenIndex {
             if date == today {
                 daily.today += tokens
             }
-            if date == yesterday {
-                daily.yesterday += tokens
+            if date >= first {
+                daily.week += tokens
             }
         }
         self.files.retain(|path, _| seen.contains(path));
@@ -189,18 +195,23 @@ mod tests {
     }
 
     #[test]
-    fn codex_delta_midnight() {
+    fn codex_today_and_last_seven_days() {
         let line = |day: i32, count: u64| {
             serde_json::json!({"timestamp":format!("2026-12-{day}T10:00:00+09:00"),"payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":count}}}}).to_string()
         };
-        let data = [line(28, 100), line(29, 135), line(29, 135)].join("\n") + "\n";
+        let data = [line(22, 40), line(23, 100), line(29, 135), line(29, 135)].join("\n") + "\n";
         sample(Tool::Codex, &data, |index, root, _, now| {
             assert_eq!(
                 index.read(Tool::Codex, root, now),
                 Some(Daily {
                     today: 35,
-                    yesterday: 100
+                    week: 95
                 })
+            );
+            // The file has not changed, but the 23rd is now more than seven days ago.
+            assert_eq!(
+                index.read(Tool::Codex, root, now + Days::new(1)),
+                Some(Daily { today: 0, week: 35 })
             );
         });
     }
@@ -223,7 +234,13 @@ mod tests {
         };
         let data = [line(1), line(3)].join("\n") + "\n";
         sample(Tool::Claude, &data, |index, root, _, now| {
-            assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 14);
+            assert_eq!(
+                index.read(Tool::Claude, root, now),
+                Some(Daily {
+                    today: 14,
+                    week: 14
+                })
+            );
         });
     }
 

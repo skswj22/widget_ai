@@ -17,7 +17,7 @@ pub struct Limit {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Daily {
     pub today: u64,
-    pub yesterday: u64,
+    pub week: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
