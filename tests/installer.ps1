@@ -219,12 +219,14 @@ if ($Mode -eq 'Uninstall') {
     $file = Get-Item $settings
     $file.IsReadOnly = $true
     try {
-        $proc = Start-Process $uninstaller -ArgumentList '/S' -Wait -PassThru
+        # Without _?= the uninstaller hands over to a temporary copy and always returns 0.
+        $proc = Start-Process $uninstaller -ArgumentList "/S _?=$install" -Wait -PassThru
         if ($proc.ExitCode -eq 0 -or !(Test-Path $helper) -or !(Test-Path $uninstaller)) {
             throw '복원 실패 후에도 제거가 진행되었습니다.'
         }
     } finally { $file.IsReadOnly = $false }
     Run-Installer $uninstaller '/S'
+    for ($i = 0; $i -lt 100 -and (Test-Path $install); $i++) { Start-Sleep -Milliseconds 100 }
     if ((Test-Path $helper) -or (Get-Content $settings -Raw | ConvertFrom-Json).statusLine.command -ne $original) {
         throw '제거 후 상태줄 복원 실패'
     }
