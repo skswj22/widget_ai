@@ -35,11 +35,9 @@ pub fn attach(widget: &WebviewWindow) {
 /// Where the window would be without snapping. Counted from the cursor, because Windows counts from
 /// the corrected position and the window would drift away from the cursor.
 fn free_position(cursor: (i32, i32), grab: Grab, size: Size) -> (i32, i32) {
-    let inside = |at: i32, now: i32, then: i32| at * now / then.max(1);
-    (
-        cursor.0 - inside(grab.x, size.width, grab.size.width),
-        cursor.1 - inside(grab.y, size.height, grab.size.height),
-    )
+    // The width changes only with the scale of the monitor. The height also follows the content.
+    let inside = |at: i32| at * size.width / grab.size.width.max(1);
+    (cursor.0 - inside(grab.x), cursor.1 - inside(grab.y))
 }
 
 fn size(rect: &RECT) -> Size {
@@ -54,10 +52,14 @@ unsafe fn cursor() -> Option<POINT> {
     unsafe { GetCursorPos(&mut at) }.ok().map(|_| at)
 }
 
+unsafe fn window_rect(hwnd: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rect) }.ok().map(|_| rect)
+}
+
 unsafe fn grab(hwnd: HWND) -> Option<Grab> {
     unsafe {
-        let mut rect = RECT::default();
-        GetWindowRect(hwnd, &mut rect).ok()?;
+        let rect = window_rect(hwnd)?;
         let at = cursor()?;
         Some(Grab {
             x: at.x - rect.left,
@@ -106,11 +108,12 @@ unsafe extern "system" fn window_proc(
                 if let Some(grab) = GRAB.get()
                     && let Some(cursor) = cursor()
                     && let Some(area) = area_at(cursor)
+                    && let Some(now) = window_rect(hwnd)
                 {
-                    let rect = &mut *(lparam.0 as *mut RECT);
-                    let size = size(rect);
+                    // Not the size in `lparam`: that one is from before a resize during the drag.
+                    let size = size(&now);
                     let (x, y) = snap(free_position((cursor.x, cursor.y), grab, size), size, area);
-                    *rect = RECT {
+                    *(lparam.0 as *mut RECT) = RECT {
                         left: x,
                         top: y,
                         right: x + size.width,
@@ -151,5 +154,14 @@ mod tests {
             height: 120,
         };
         assert_eq!(free_position((1000, 500), GRAB, half), (800, 475));
+    }
+
+    #[test]
+    fn taller_content_does_not_move_the_grab() {
+        let taller = Size {
+            height: 480,
+            ..GRAB.size
+        };
+        assert_eq!(free_position((1000, 500), GRAB, taller), (600, 450));
     }
 }

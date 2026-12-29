@@ -39,7 +39,7 @@ pub enum Side {
 pub type Edges = (Option<Side>, Option<Side>);
 
 /// Where windows may go on one monitor, and the space a snapped window keeps from its edge.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Area {
     pub rect: Rect,
     pub gap: i32,

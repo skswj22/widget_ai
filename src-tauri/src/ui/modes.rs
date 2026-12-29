@@ -129,6 +129,8 @@ struct Current {
     saved: Modes,
     // Where the app itself last put the desktop widget. Such moves are not the user's choice.
     placed: Option<(i32, i32)>,
+    // The screens at that time. Windows moves windows by itself when they change.
+    areas: Vec<Area>,
 }
 impl Current {
     fn needs_save(&self) -> bool {
@@ -150,6 +152,7 @@ impl Shared {
             saved: modes.clone(),
             modes,
             placed: None,
+            areas: Vec::new(),
         }))
     }
     pub(super) fn modes(&self) -> Modes {
@@ -360,7 +363,11 @@ fn place_desktop(widget: &WebviewWindow) {
         return;
     };
     // Release the lock first: moving the window reports back to on_window_event.
-    shared.0.lock().unwrap().placed = Some(next);
+    {
+        let mut current = shared.0.lock().unwrap();
+        current.placed = Some(next);
+        current.areas = areas;
+    }
     let _ = widget.set_position(PhysicalPosition::new(next.0, next.1));
 }
 
@@ -480,12 +487,15 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             let Ok(now) = view.outer_position().map(|p| (p.x, p.y)) else {
                 return;
             };
-            // From where the window really is, so a drag cancelled with Esc is right too.
-            let snapped = size(&view).and_then(|size| {
-                let area = nearest(now, size, &work_areas(&view))?;
-                Some(edges(now, size, area))
-            });
             let shared = app.state::<Shared>();
+            let areas = work_areas(&view);
+            // Another resolution or a removed monitor, not the user: go back to the snapped sides.
+            if shared.0.lock().unwrap().areas != areas {
+                return place_desktop(&view);
+            }
+            // From where the window really is, so a drag cancelled with Esc is right too.
+            let snapped =
+                size(&view).and_then(|size| Some(edges(now, size, nearest(now, size, &areas)?)));
             let mut current = shared.0.lock().unwrap();
             if current.placed != Some(now) {
                 current.placed = None;
