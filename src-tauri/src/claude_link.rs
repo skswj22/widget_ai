@@ -92,6 +92,15 @@ fn current_state(paths: &LinkPaths, settings: &Value, link: Option<&Link>) -> Li
             LinkState::Conflict
         };
     }
+    if status.is_some_and(|v| {
+        v["type"] == "command"
+            && v["command"]
+                .as_str()
+                .and_then(|cmd| legacy_command(paths, cmd))
+                .is_some()
+    }) {
+        return LinkState::Legacy;
+    }
     if status
         .and_then(|v| v["command"].as_str())
         .is_some_and(|cmd| cmd.to_ascii_lowercase().contains("widget-statusline.exe"))
@@ -99,6 +108,58 @@ fn current_state(paths: &LinkPaths, settings: &Value, link: Option<&Link>) -> Li
         return LinkState::Conflict;
     }
     LinkState::Off
+}
+
+fn legacy_command<'a>(paths: &LinkPaths, command: &'a str) -> Option<&'a str> {
+    let command = command.trim_start();
+    let (exe, rest) = if let Some(quoted) = command.strip_prefix('"') {
+        quoted.split_once('"')?
+    } else {
+        command.split_at(command.find(char::is_whitespace).unwrap_or(command.len()))
+    };
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let expected = paths.helper.to_str()?.replace('\\', "/");
+    let old = exe.replace('\\', "/");
+    if !old.eq_ignore_ascii_case(&expected) || rest.trim_start().starts_with("--managed") {
+        return None;
+    }
+    Some(rest.trim_start())
+}
+
+pub fn adopt_existing(paths: &LinkPaths) -> io::Result<LinkState> {
+    let state = inspect(paths)?;
+    if state != LinkState::Conflict || !paths.helper.is_file() {
+        return Ok(state);
+    }
+    // A saved registration identifies a managed install moved to another directory.
+    let _lock = lock(paths)?;
+    let Some(mut link) = read_link(paths)? else {
+        return Ok(state);
+    };
+    let raw = read_optional(&paths.settings)?;
+    let mut settings = parse_settings(raw.as_deref())?;
+    if settings.get("statusLine") != Some(&link.registered) {
+        return Ok(LinkState::Conflict);
+    }
+    let old = read_optional(&paths.metadata)?;
+    if let Some(bytes) = raw.as_deref() {
+        backup(&paths.settings, bytes)?;
+    }
+    link.registered["command"] = json!(paths.command());
+    settings["statusLine"] = link.registered.clone();
+    let bytes = serde_json::to_vec(&link)?;
+    replace_if_unchanged(&paths.metadata, old.as_deref(), &bytes)?;
+    if let Err(error) = save_settings(&paths.settings, raw.as_deref(), &settings) {
+        if read_optional(&paths.settings).ok().as_ref() == Some(&raw) {
+            if let Some(previous) = old {
+                let _ = replace_if_unchanged(&paths.metadata, Some(&bytes), &previous);
+            }
+        }
+        return Err(error);
+    }
+    inspect(paths)
 }
 
 pub fn inspect(paths: &LinkPaths) -> io::Result<LinkState> {
@@ -175,6 +236,26 @@ pub fn set_enabled(paths: &LinkPaths, enabled: bool) -> io::Result<LinkState> {
     let mut settings = parse_settings(raw.as_deref())?;
     let link = read_link(paths)?;
     let state = current_state(paths, &settings, link.as_ref());
+    if state == LinkState::Legacy {
+        if enabled {
+            return Ok(state);
+        }
+        let command = settings["statusLine"]["command"]
+            .as_str()
+            .and_then(|cmd| legacy_command(paths, cmd))
+            .ok_or(io::ErrorKind::InvalidData)?
+            .to_owned();
+        if let Some(bytes) = raw.as_deref() {
+            backup(&paths.settings, bytes)?;
+        }
+        if command.is_empty() {
+            settings.as_object_mut().unwrap().remove("statusLine");
+        } else {
+            settings["statusLine"]["command"] = json!(command);
+        }
+        save_settings(&paths.settings, raw.as_deref(), &settings)?;
+        return inspect(paths);
+    }
     if state == LinkState::Conflict || enabled == (state == LinkState::Managed) {
         return Ok(state);
     }
@@ -258,6 +339,59 @@ mod tests {
         serde_json::from_slice(&fs::read(&paths.settings).unwrap()).unwrap()
     }
 
+    #[test]
+    fn adopt_existing_once() {
+        let (_dir, paths) = sample();
+        let original = format!(
+            r#""{}" pwsh.exe -NoProfile -File "C:/Scripts/statusline.ps1""#,
+            paths.helper.display()
+        );
+        let settings = json!({"statusLine":{"type":"command","command":original}});
+        fs::write(&paths.settings, settings.to_string()).unwrap();
+        let before = fs::read(&paths.settings).unwrap();
+        assert_eq!(adopt_existing(&paths).unwrap(), LinkState::Legacy);
+        assert_eq!(adopt_existing(&paths).unwrap(), LinkState::Legacy);
+        assert_eq!(set_enabled(&paths, true).unwrap(), LinkState::Legacy);
+        assert_eq!(fs::read(&paths.settings).unwrap(), before);
+    }
+
+    #[test]
+    fn legacy_unlink() {
+        let (_dir, paths) = sample();
+        let old = r#"pwsh.exe -NoProfile -File "C:/Scripts/test.ps1""#;
+        let prefix = paths.helper.to_string_lossy().replace('\\', "/");
+        let cmd = format!(r#""{prefix}" {old}"#);
+        fs::write(
+            &paths.settings,
+            json!({"statusLine":{"type":"command","command":cmd},"keep":true}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Off);
+        assert_eq!(read(&paths)["statusLine"]["command"], old);
+        assert_eq!(read(&paths)["keep"], true);
+        let custom =
+            json!({"statusLine":{"type":"command","command":"echo widget-statusline.exe"}});
+        fs::write(&paths.settings, custom.to_string()).unwrap();
+        assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Conflict);
+        assert_eq!(read(&paths), custom);
+    }
+
+    #[test]
+    fn managed_path_migration() {
+        let (_dir, mut paths) = sample();
+        set_enabled(&paths, true).unwrap();
+        paths.helper = paths
+            .helper
+            .with_file_name("widget-statusline.exe")
+            .parent()
+            .unwrap()
+            .join("moved/widget-statusline.exe");
+        fs::create_dir_all(paths.helper.parent().unwrap()).unwrap();
+        fs::write(&paths.helper, b"new").unwrap();
+        assert_eq!(adopt_existing(&paths).unwrap(), LinkState::Managed);
+        assert_eq!(read(&paths)["statusLine"]["command"], paths.command());
+        assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Off);
+    }
     #[test]
     fn round_trip_empty() {
         let (_dir, paths) = sample();

@@ -1,3 +1,4 @@
+use crate::claude_link::{self, LinkPaths, LinkState};
 use crate::windows::{
     Mini,
     placement::{Rect, Size, place_popup},
@@ -118,6 +119,7 @@ struct Controls {
     menu: Menu<Wry>,
     desktop: CheckMenuItem<Wry>,
     taskbar: CheckMenuItem<Wry>,
+    claude: CheckMenuItem<Wry>,
 }
 
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
@@ -144,9 +146,18 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         modes.taskbar,
         None::<&str>,
     )?;
+    let link = LinkPaths::current().and_then(|paths| claude_link::adopt_existing(&paths));
+    let claude = CheckMenuItem::with_id(
+        app,
+        "claude-link",
+        "Claude 실시간 연동",
+        true,
+        link_checked(link),
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&desktop, &taskbar, &line, &quit])?;
+    let menu = Menu::with_items(app, &[&desktop, &taskbar, &claude, &line, &quit])?;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("AI 사용량")
         .menu(&menu);
@@ -158,6 +169,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         menu,
         desktop,
         taskbar,
+        claude,
     });
     apply(app);
     let handle = app.clone();
@@ -196,10 +208,57 @@ fn change(app: &AppHandle, edit: impl FnOnce(&mut Modes)) {
     apply(app);
 }
 
+fn link_checked(state: io::Result<LinkState>) -> bool {
+    matches!(state, Ok(LinkState::Managed | LinkState::Legacy))
+}
+
+fn sync_link_menu(app: &AppHandle) {
+    let current = LinkPaths::current().and_then(|paths| claude_link::inspect(&paths));
+    if let Some(controls) = app.try_state::<Controls>() {
+        let _ = controls.claude.set_checked(link_checked(current));
+    }
+}
+
+fn toggle_link(app: &AppHandle) {
+    let result = LinkPaths::current().and_then(|paths| {
+        let current = claude_link::inspect(&paths)?;
+        if current == LinkState::Conflict {
+            return Ok(current);
+        }
+        claude_link::set_enabled(&paths, current == LinkState::Off)
+    });
+    sync_link_menu(app);
+    let text = match result {
+        Ok(LinkState::Managed | LinkState::Legacy) => {
+            "기존 상태줄은 그대로 유지됩니다. 반영되지 않으면 새 Claude Code 세션을 열어 주세요."
+        }
+        Ok(LinkState::Off) => "실시간 연동을 해제했습니다. 사용량은 2분마다 갱신됩니다.",
+        Ok(LinkState::Conflict) => {
+            "기존 상태줄 설정이 변경되어 그대로 두었습니다. 연결 상태를 확인해 주세요."
+        }
+        Err(_) => "Claude 설정을 변경하지 못했습니다. 상태줄 설정과 파일 권한을 확인해 주세요.",
+    };
+    let message: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    // The message is short lived and the UTF-16 buffer stays alive throughout the call.
+    unsafe {
+        use ::windows::{
+            Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW},
+            core::{PCWSTR, w},
+        };
+        MessageBoxW(
+            None,
+            PCWSTR(message.as_ptr()),
+            w!("Claude 실시간 연동"),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
 pub fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "desktop" => change(app, |m| m.desktop = !m.desktop),
         "taskbar" => change(app, |m| m.taskbar = !m.taskbar),
+        "claude-link" => toggle_link(app),
         "quit" => {
             app.state::<Shared>().flush();
             app.exit(0)
@@ -295,6 +354,7 @@ pub fn mini_click(app: &AppHandle) {
 /// Also runs on the main thread. The popup owns the menu so the desktop widget is not raised.
 pub fn mini_menu(app: &AppHandle) {
     if let Some(popup) = app.get_webview_window("popup") {
+        sync_link_menu(app);
         let _ = popup.popup_menu(&app.state::<Controls>().menu);
     }
 }
@@ -307,6 +367,7 @@ pub fn close_popup(app: AppHandle) {
 // Async keeps the modal menu loop out of the webview callback.
 #[tauri::command(async)]
 pub fn show_menu(window: WebviewWindow) {
+    sync_link_menu(window.app_handle());
     let _ = window.popup_menu(&window.state::<Controls>().menu);
 }
 
@@ -378,6 +439,18 @@ mod tests {
         bottom: 1080,
     };
 
+    #[test]
+    fn menu_failed_write() {
+        assert!(!link_checked(Err(io::ErrorKind::PermissionDenied.into())));
+        assert!(!link_checked(Ok(LinkState::Conflict)));
+    }
+
+    #[test]
+    fn menu_refresh() {
+        assert!(link_checked(Ok(LinkState::Legacy)));
+        assert!(link_checked(Ok(LinkState::Managed)));
+        assert!(!link_checked(Ok(LinkState::Off)));
+    }
     #[test]
     fn click_routes() {
         assert_eq!(on_mini_click(true, false, true), Action::FocusDesktop);
