@@ -26,7 +26,8 @@ impl Rect {
     }
 }
 
-pub fn available_gap(bar: Rect, controls: &[Rect]) -> Option<Rect> {
+/// The left end of the taskbar if the mini window fits there, otherwise the widest gap.
+pub fn available_gap(bar: Rect, controls: &[Rect], dpi: u32) -> Option<Rect> {
     let mut spans: Vec<_> = controls
         .iter()
         .filter(|r| r.width() > 0 && r.bottom > bar.top && r.top < bar.bottom)
@@ -40,12 +41,17 @@ pub fn available_gap(bar: Rect, controls: &[Rect]) -> Option<Rect> {
     let mut end = bar.left;
     let mut best = Rect::default();
     for (left, right) in spans.into_iter().chain([(bar.right, bar.right)]) {
-        if left - end > best.width() {
-            best = Rect {
-                left: end,
-                right: left,
-                ..bar
-            };
+        let gap = Rect {
+            left: end,
+            right: left,
+            ..bar
+        };
+        if end == bar.left {
+            if gap.width() >= 74 * dpi as i32 / 96 {
+                return Some(gap);
+            }
+        } else if gap.width() > best.width() {
+            best = gap;
         }
         end = end.max(right);
     }
@@ -70,6 +76,11 @@ pub fn place_mini(bar: Rect, monitor: Rect, available: Rect, dpi: u32) -> Option
         let width = scale(70);
         let overlap = (width - available.width()).max(0) / 2;
         (width, available.right + overlap)
+    };
+    let right = if available.left == bar.left {
+        bar.left + scale(4) + width
+    } else {
+        right
     };
     let top = available.top + (available.height() - height) / 2;
     Some(Rect {
@@ -172,12 +183,27 @@ mod tests {
         assert!(!state.update(Some(next)));
     }
     #[test]
+    fn left_end_first() {
+        let bar = rect(0, 1392, 2560, 1440);
+        let place = |start: i32, end: i32| {
+            let controls = [rect(start, 1392, end, 1440), rect(2054, 1392, 2560, 1440)];
+            let gap = available_gap(bar, &controls, 96)?;
+            place_mini(bar, bar, gap, 96).map(|m| (m.left, m.right))
+        };
+        // Wider gaps on the right do not matter once the left end fits.
+        assert_eq!(place(300, 1500), Some((4, 100)));
+        assert_eq!(place(74, 1900), Some((4, 74)));
+        // A full taskbar leaves 31px on the left and 58px on the right.
+        assert_eq!(place(31, 1996), Some((1990, 2060)));
+        assert_eq!(place(73, 1990), Some((1987, 2057)));
+    }
+    #[test]
     fn gap_avoids_buttons() {
         let bar = rect(0, 1392, 2560, 1440);
         let controls = [rect(0, 1392, 1770, 1440), rect(2047, 1392, 2560, 1440)];
-        let gap = available_gap(bar, &controls).unwrap();
+        let gap = available_gap(bar, &controls, 96).unwrap();
         assert_eq!((gap.left, gap.right), (1770, 2047));
-        assert!(available_gap(bar, &[]).is_none());
+        assert!(available_gap(bar, &[], 96).is_none());
         let narrow = rect(1989, 1392, 2047, 1440);
         let mini = place_mini(bar, rect(0, 0, 2560, 1440), narrow, 96).unwrap();
         assert_eq!((mini.left, mini.right), (1983, 2053));

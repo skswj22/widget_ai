@@ -126,8 +126,9 @@ fn locate(automation: &IUIAutomation) -> Option<(Rect, Rect)> {
         if buttons < 2 {
             return None;
         }
-        let available = available_gap(bar, &controls)?;
-        let mini = place_mini(bar, rect(info.rcMonitor), available, GetDpiForWindow(tray))?;
+        let dpi = GetDpiForWindow(tray);
+        let available = available_gap(bar, &controls, dpi)?;
+        let mini = place_mini(bar, rect(info.rcMonitor), available, dpi)?;
         Some((mini, rect(info.rcWork)))
     }
 }
