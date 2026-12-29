@@ -55,7 +55,7 @@ function summary(reading, now, select) {
   }
   const reset = element('small')
   if (reading.plan) reset.append(element('strong', reading.plan))
-  reset.append('↻ ' + formatReset(reading.five?.reset_at, now))
+  reset.append('↻ ' + ['five', 'week'].map(key => formatReset(reading[key]?.reset_at, now)).join(' / '))
   card.append(logo(reading.tool), bars, reset)
   return card
 }
