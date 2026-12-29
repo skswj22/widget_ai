@@ -152,10 +152,10 @@ pub fn adopt_existing(paths: &LinkPaths) -> io::Result<LinkState> {
     let bytes = serde_json::to_vec(&link)?;
     replace_if_unchanged(&paths.metadata, old.as_deref(), &bytes)?;
     if let Err(error) = save_settings(&paths.settings, raw.as_deref(), &settings) {
-        if read_optional(&paths.settings).ok().as_ref() == Some(&raw) {
-            if let Some(previous) = old {
-                let _ = replace_if_unchanged(&paths.metadata, Some(&bytes), &previous);
-            }
+        if read_optional(&paths.settings).ok().as_ref() == Some(&raw)
+            && let Some(previous) = old
+        {
+            let _ = replace_if_unchanged(&paths.metadata, Some(&bytes), &previous);
         }
         return Err(error);
     }
@@ -308,6 +308,16 @@ pub fn set_enabled(paths: &LinkPaths, enabled: bool) -> io::Result<LinkState> {
     inspect(paths)
 }
 
+pub fn prepare_uninstall(paths: &LinkPaths) -> io::Result<()> {
+    if set_enabled(paths, false)? != LinkState::Off {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Claude 상태줄 연결을 확인해 주세요",
+        ));
+    }
+    Ok(())
+}
+
 pub fn previous_command(paths: &LinkPaths) -> io::Result<Option<String>> {
     let link = read_link(paths)?.ok_or(io::ErrorKind::NotFound)?;
     if link.registered["command"] != paths.command() {
@@ -337,6 +347,31 @@ mod tests {
 
     fn read(paths: &LinkPaths) -> Value {
         serde_json::from_slice(&fs::read(&paths.settings).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn uninstall_restores_only_link() {
+        let (_dir, paths) = sample();
+        let original = json!({"type":"command","command":"echo original","padding":2});
+        fs::write(&paths.settings, json!({"statusLine":original}).to_string()).unwrap();
+        set_enabled(&paths, true).unwrap();
+        let mut edited = read(&paths);
+        edited["theme"] = json!("dark");
+        fs::write(&paths.settings, edited.to_string()).unwrap();
+        prepare_uninstall(&paths).unwrap();
+        assert_eq!(read(&paths), json!({"statusLine":original,"theme":"dark"}));
+        prepare_uninstall(&paths).unwrap();
+    }
+
+    #[test]
+    fn block_uninstall_on_restore_failure() {
+        let (_dir, paths) = sample();
+        set_enabled(&paths, true).unwrap();
+        let mut edited = read(&paths);
+        edited["statusLine"]["padding"] = json!(3);
+        fs::write(&paths.settings, edited.to_string()).unwrap();
+        assert!(prepare_uninstall(&paths).is_err());
+        assert_eq!(read(&paths), edited);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Package','Install','Uninstall')]
+    [ValidateSet('Package','Staged','Install','Uninstall')]
     [string]$Mode = 'Package',
     [string]$Installer,
     [string]$SevenZip
@@ -35,7 +35,30 @@ function Check-Binaries([string]$folder) {
         }
     }
 }
-if ($Mode -eq 'Package') {
+function Test-Restore([string]$folder, [string]$settings) {
+    $app = Join-Path $folder 'widget_ai.exe'
+    $helper = Join-Path $folder 'widget-statusline.exe'
+    $original = 'pwsh.exe -NoProfile -File "C:/Scripts/statusline.ps1"'
+    $link = @{statusLine = @{type='command';command='"' + $helper + '" ' + $original}; theme='dark'}
+    $link | ConvertTo-Json -Depth 4 | Set-Content $settings
+    $hash = (Get-FileHash $settings).Hash
+    $file = Get-Item $settings
+    $file.IsReadOnly = $true
+    try {
+        $proc = Start-Process $app -ArgumentList '--prepare-uninstall' -Wait -PassThru
+        if ($proc.ExitCode -eq 0 -or !(Test-Path $helper) -or (Get-FileHash $settings).Hash -ne $hash) {
+            throw 'block_uninstall_on_restore_failure: 복원 실패 시 원본을 보존해야 합니다.'
+        }
+    } finally { $file.IsReadOnly = $false }
+    Write-Output 'block_uninstall_on_restore_failure: 통과'
+    $proc = Start-Process $app -ArgumentList '--prepare-uninstall' -Wait -PassThru
+    $restored = Get-Content $settings -Raw | ConvertFrom-Json
+    if ($proc.ExitCode -ne 0 -or $restored.statusLine.command -ne $original -or $restored.theme -ne 'dark') {
+        throw 'uninstall_restores_only_link: 상태줄 복원 실패'
+    }
+    Write-Output 'uninstall_restores_only_link: 통과'
+}
+if ($Mode -in 'Package','Staged') {
     if (!$SevenZip) { $SevenZip = (Get-Command 7z.exe -ErrorAction Stop).Source }
     $dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('widget-package-' + [guid]::NewGuid()))
     try {
@@ -46,6 +69,27 @@ if ($Mode -eq 'Package') {
         & $SevenZip x $Installer "-o$($dir.FullName)" -y | Out-Null
         if ($LASTEXITCODE -ne 0) { throw '설치 파일을 열지 못했습니다.' }
         Check-Binaries $dir.FullName
+        if ($Mode -eq 'Staged') {
+            $env:CLAUDE_CONFIG_DIR = Join-Path $dir.FullName '.claude'
+            $env:LOCALAPPDATA = Join-Path $dir.FullName 'local'
+            $null = New-Item -Type Directory $env:CLAUDE_CONFIG_DIR, $env:LOCALAPPDATA
+            $settings = Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json'
+            $helper = Join-Path $dir.FullName 'widget-statusline.exe'
+            $meta = New-Item -Type Directory (Join-Path $env:LOCALAPPDATA 'widget_ai')
+            $registered = @{type='command';command='"' + $helper + '" --managed'}
+            $original = @{type='command';command='echo widget-test'}
+            @{statusLine=$registered} | ConvertTo-Json | Set-Content $settings
+            @{settings=$settings;registered=$registered;original=$original} |
+                ConvertTo-Json | Set-Content (Join-Path $meta.FullName 'claude-link.json')
+            $result = '{}' | & $helper --managed
+            if ($LASTEXITCODE -ne 0 -or $result -ne 'widget-test') { throw '기존 상태줄 출력 실패' }
+            $proc = Start-Process (Join-Path $dir.FullName 'widget_ai.exe') -ArgumentList '--prepare-uninstall' -Wait -PassThru
+            if ($proc.ExitCode -ne 0 -or (Get-Content $settings -Raw | ConvertFrom-Json).statusLine.command -ne $original.command) {
+                throw '관리 중인 상태줄 복원 실패'
+            }
+            Write-Output 'managed_statusline: 통과'
+            Test-Restore $dir.FullName (Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json')
+        }
         Write-Output 'package_has_helper: 두 실행 파일 모두 빌드 결과와 일치합니다.'
     } finally {
         Remove-Item -LiteralPath $dir.FullName -Recurse -Force
@@ -84,3 +128,21 @@ if ((Get-FileHash $settings).Hash -ne $hash -or (Get-FileHash $state).Hash -ne $
     throw 'same_path_upgrade: 기존 사용자 설정이 달라졌습니다.'
 }
 Write-Output 'same_path_upgrade: 통과'
+if ($Mode -eq 'Uninstall') {
+    Test-Restore $install $settings
+    $link | ConvertTo-Json -Depth 4 | Set-Content $settings
+    $uninstaller = Join-Path $install 'uninstall.exe'
+    $file = Get-Item $settings
+    $file.IsReadOnly = $true
+    try {
+        $proc = Start-Process $uninstaller -ArgumentList '/S' -Wait -PassThru
+        if ($proc.ExitCode -eq 0 -or !(Test-Path $helper) -or !(Test-Path $uninstaller)) {
+            throw '복원 실패 후에도 제거가 진행되었습니다.'
+        }
+    } finally { $file.IsReadOnly = $false }
+    Run-Installer $uninstaller '/S'
+    if ((Test-Path $helper) -or (Get-Content $settings -Raw | ConvertFrom-Json).statusLine.command -ne $original) {
+        throw '제거 후 상태줄 복원 실패'
+    }
+    Write-Output 'uninstall: 통과'
+}

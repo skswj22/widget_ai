@@ -19,21 +19,12 @@ Claude   76%
 
 ## 설치와 실행
 
-아직 설치 프로그램은 없습니다. [직접 빌드](#개발)한 뒤 `src-tauri/target/release`에 생긴 두 파일을 같은 폴더에 두고 `widget_ai.exe`를 실행합니다. 권장 위치는 `%LOCALAPPDATA%\Programs\widget_ai`입니다.
-
-| 파일 | 역할 |
-| --- | --- |
-| `widget_ai.exe` | 위젯 본체 |
-| `widget-statusline.exe` | Claude Code를 쓰는 동안 한도를 바로 전달하는 보조 프로그램(선택) |
-
+Windows x64용 `widget_ai_0.1.0_x64-setup.exe`를 실행합니다. 위젯과 Claude 상태줄 보조 프로그램이 함께 설치됩니다. 기본 위치는 `%LOCALAPPDATA%\Programs\widget_ai`입니다. 기존 사용자는 위젯을 종료하고 같은 폴더에 설치하세요.
 Windows 11에서 사용하며, 표시할 도구의 CLI(`codex`, `claude`, `agy`)가 설치되고 로그인되어 있어야 합니다. PC를 켤 때 자동으로 실행하려면 `Win+R`에서 `shell:startup`을 열고 `widget_ai.exe`의 바로가기를 넣습니다.
 
 ### Claude Code 상태줄 연결(선택)
 
-연결하지 않아도 Claude 사용률은 2분마다 갱신됩니다. 이 PC에서 Claude Code를 쓰는 동안 1~2초 안에 반영되게 하려면 `~/.claude/settings.json`의 상태줄 명령 앞에 `widget-statusline.exe`를 넣습니다. 기존 상태줄은 그대로 나옵니다. 설정 예시와 되돌리는 방법은 [Claude Code 상태줄 연동](docs/claude-statusline.md)에 있습니다.
-
-연결한 뒤에는 `widget-statusline.exe`를 지우거나 옮기면 상태줄도 나오지 않습니다.
-
+위젯을 우클릭하고 **Claude 실시간 연동**을 선택하세요. 기존 상태줄을 유지하면서 Claude Code 응답 후 1~2초 안에 사용률을 반영합니다. 다시 선택하면 원래 상태줄로 돌아가고 2분마다 사용률을 조회합니다. [연동과 제거 방법](docs/claude-statusline.md)
 ## 사용법
 
 | 하고 싶은 일 | 방법 |
@@ -78,7 +69,7 @@ Tauri 2와 Rust로 만들었습니다. 화면은 HTML·CSS·JavaScript이고, �
 ```powershell
 npm install
 npm run tauri dev     # 개발 실행
-npm run tauri build   # 배포용 실행 파일 생성
+npm run build:installer  # release/bundle/nsis에 설치 파일 생성
 ```
 
 커밋하기 전에는 아래 검사를 모두 통과해야 합니다. 화면 테스트를 처음 실행한다면 `npx playwright install chromium`이 먼저 필요합니다.
