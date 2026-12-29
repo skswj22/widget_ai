@@ -58,16 +58,19 @@ pub fn place_mini(bar: Rect, monitor: Rect, available: Rect, dpi: u32) -> Option
         return None;
     }
     let scale = |n: i32| (n * dpi as i32 + 48) / 96;
-    let width = if available.width() >= scale(104) {
-        scale(96)
-    } else {
-        scale(58)
-    };
     let height = scale(36);
-    if available.width() < width || available.height() < height {
+    if available.width() < scale(58) || available.height() < height {
         return None;
     }
-    let right = available.right - if width == scale(96) { scale(4) } else { 0 };
+    let (width, right) = if available.width() >= scale(104) {
+        (scale(96), available.right - scale(4))
+    } else {
+        // Clock-sized text needs more than the usual 58px gap, so use the blank padding inside the
+        // buttons on both sides, up to 6px each.
+        let width = scale(70);
+        let overlap = (width - available.width()).max(0) / 2;
+        (width, available.right + overlap)
+    };
     let top = available.top + (available.height() - height) / 2;
     Some(Rect {
         left: right - width,
@@ -177,6 +180,13 @@ mod tests {
         assert!(available_gap(bar, &[]).is_none());
         let narrow = rect(1989, 1392, 2047, 1440);
         let mini = place_mini(bar, rect(0, 0, 2560, 1440), narrow, 96).unwrap();
-        assert!(narrow.contains(mini));
+        assert_eq!((mini.left, mini.right), (1983, 2053));
+        let mini = place_mini(
+            bar,
+            rect(0, 0, 2560, 1440),
+            rect(1900, 1392, 1990, 1440),
+            96,
+        );
+        assert_eq!(mini.map(|m| (m.left, m.right)), Some((1920, 1990)));
     }
 }
