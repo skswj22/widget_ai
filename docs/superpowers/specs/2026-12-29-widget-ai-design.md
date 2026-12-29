@@ -1,12 +1,20 @@
 # widget_ai 1단계 · Windows 사용량 위젯 설계
 
-2026-12-29 · 검토용. A안과 작업표시줄 표시 항목은 확정했다. 구현 방식과 두 창을 함께 사용할 때의 동작은 제안이다.
+2026-12-29 · 1단계 설계 정리 완료. A안과 작업표시줄 표시 항목은 확정했다. 구현 계획은 Rust + Tauri + Win32를 기준으로 작성한다. 두 창을 함께 사용할 때의 동작은 아래 제안을 기준으로 검증한다.
 
 ## 목표와 범위
 
 Windows에서 작업을 멈추지 않고 Codex, Claude Code, Antigravity(agy)의 구독 한도 사용률을 확인한다. 평소에는 작업표시줄에서 두 도구의 5시간 사용률을 읽고, 필요할 때만 주간 한도, 초기화 시간, 계정 정보와 일별 토큰을 확인한다.
 
 Orca를 설치하거나 실행하지 않아도 동작해야 한다. 계정 전환, CPU·메모리 모니터링, 비용 추정, 누적 토큰 표시, agy의 Claude·GPT 그룹은 이번 범위에서 제외한다. ESP32-S3 연동은 보드 도착 후 별도 검토한다.
+
+## 시스템 구성
+
+![세 도구의 사용량을 Rust에서 집계해 작업표시줄과 A안에 전달하고, A안의 카드에서 상세 화면을 여는 구조](widget-ai-stack.png)
+
+[오프라인 HTML](widget-ai-stack.html) · [밝은 테마 PNG](widget-ai-stack.png) · [어두운 테마 PNG](widget-ai-stack-dark.png)
+
+파란 선은 사용량 데이터의 흐름이고 회색 선은 화면 이동이다. Claude Team의 상태줄 한도는 구현 초기에 Orca 없이 검증한다. 상세 화면의 토큰은 Codex와 Claude에만 표시한다.
 
 ## 화면과 이동
 
@@ -60,7 +68,7 @@ Claude는 [dr-jun/claude-statusline의 Windows 구현](https://github.com/dr-jun
 | Tauri + Win32 | HTML 시안과 SVG를 그대로 활용하고 작업표시줄만 네이티브 창으로 그릴 수 있다. | 웹뷰와 네이티브 창의 위치, 배율, 상태를 함께 관리해야 한다. |
 | WPF + Win32 | Windows 창 관리와 단일 앱 배포가 간단하다. | 시안을 XAML로 다시 만들고 로고 렌더링을 별도로 검증해야 한다. |
 
-시안 재사용을 위해 Tauri + Win32를 제안한다. [Codex Pulse 사례](https://www.timegarden.blog/blog/codex-pulse)처럼 작업표시줄에 독립 창을 겹쳐 놓고 Explorer 재시작, 배율 및 모니터 변경을 처리한다. 두 모드는 독립적으로 켜고 끌 수 있게 한다. 둘 다 켰을 때는 기존 바탕화면 위젯을 제자리에서 앞으로 가져오는 방식을 제안한다. Windows가 활성화를 제한하면 작업표시줄 위에 팝업을 연다.
+시안 재사용을 위해 Rust + Tauri + Win32를 기본 구성으로 잡았다. [Codex Pulse 사례](https://www.timegarden.blog/blog/codex-pulse)처럼 작업표시줄에 독립 창을 겹쳐 놓고 Explorer 재시작, 배율 및 모니터 변경을 처리한다. 두 모드는 독립적으로 켜고 끌 수 있게 한다. 둘 다 켰을 때는 기존 바탕화면 위젯을 제자리에서 앞으로 가져오는 방식을 제안한다. Windows가 활성화를 제한하면 작업표시줄 위에 팝업을 연다.
 
 ## 확인 기준
 
