@@ -3,6 +3,7 @@ use crate::ui::{
     Mini,
     placement::{Rect, Size, place_popup},
 };
+use crate::usage::model::Tool;
 use ::windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path, path::PathBuf, sync::Mutex, time::Duration};
@@ -14,12 +15,14 @@ use tauri::{
 
 const MARGIN: i32 = 16;
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Modes {
     pub desktop: bool,
     pub taskbar: bool,
     pub position: Option<(i32, i32)>,
+    /// The chosen tools in display order. `None` until the first run is finished.
+    pub tools: Option<Vec<Tool>>,
 }
 impl Default for Modes {
     fn default() -> Self {
@@ -27,6 +30,7 @@ impl Default for Modes {
             desktop: true,
             taskbar: true,
             position: None,
+            tools: None,
         }
     }
 }
@@ -76,11 +80,29 @@ fn location() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("widget_ai/modes.json"))
 }
 
-fn load(path: &Path) -> Modes {
-    fs::read(path)
-        .ok()
+/// Drops repeats. `None` when nothing is left to show.
+pub(super) fn clean(tools: Vec<Tool>) -> Option<Vec<Tool>> {
+    let mut kept = Vec::new();
+    for tool in tools {
+        if !kept.contains(&tool) {
+            kept.push(tool);
+        }
+    }
+    (!kept.is_empty()).then_some(kept)
+}
+
+/// Either file means the widget has been used before, so people who update are not asked.
+fn load(path: &Path, limits: &Path) -> Modes {
+    let data = fs::read(path).ok();
+    let used = data.is_some() || limits.exists();
+    let mut modes: Modes = data
         .and_then(|data| serde_json::from_slice(&data).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    modes.tools = modes
+        .tools
+        .and_then(clean)
+        .or_else(|| used.then(|| Tool::ALL.to_vec()));
+    modes
 }
 
 fn save(path: &Path, modes: &Modes) -> io::Result<()> {
@@ -99,18 +121,23 @@ struct Current {
     // Where the app itself last put the desktop widget. Such moves are not the user's choice.
     placed: Option<(i32, i32)>,
 }
+impl Current {
+    fn needs_save(&self) -> bool {
+        self.modes.tools.is_some() && self.modes != self.saved
+    }
+}
 #[derive(Default)]
 pub struct Shared(Mutex<Current>);
 impl Shared {
     fn modes(&self) -> Modes {
-        self.0.lock().unwrap().modes
+        self.0.lock().unwrap().modes.clone()
     }
     fn flush(&self) {
         let mut current = self.0.lock().unwrap();
-        if current.modes != current.saved
+        if current.needs_save()
             && location().is_some_and(|path| save(&path, &current.modes).is_ok())
         {
-            current.saved = current.modes;
+            current.saved = current.modes.clone();
         }
     }
 }
@@ -123,12 +150,15 @@ struct Controls {
 }
 
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
-    let modes = location().map(|path| load(&path)).unwrap_or_default();
+    let modes = location()
+        .zip(crate::claude::statusline::location())
+        .map(|(path, limits)| load(&path, &limits))
+        .unwrap_or_default();
     {
         let shared = app.state::<Shared>();
         let mut current = shared.0.lock().unwrap();
-        current.modes = modes;
-        current.saved = modes;
+        current.modes = modes.clone();
+        current.saved = modes.clone();
     }
     let desktop = CheckMenuItem::with_id(
         app,
@@ -475,15 +505,54 @@ mod tests {
     fn modes_survive_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("widget_ai/modes.json");
-        assert_eq!(load(&path), Modes::default());
+        let limits = dir.path().join("widget_ai/claude-limits.json");
+        assert_eq!(load(&path, &limits), Modes::default());
         let modes = Modes {
             desktop: false,
             taskbar: true,
             position: Some((-20, 40)),
+            tools: Some(vec![Tool::Agy, Tool::Codex]),
         };
         save(&path, &modes).unwrap();
-        assert_eq!(load(&path), modes);
-        fs::write(&path, "bad").unwrap();
-        assert_eq!(load(&path), Modes::default());
+        assert_eq!(load(&path, &limits), modes);
+    }
+    #[test]
+    fn tools_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, limits) = (dir.path().join("modes.json"), dir.path().join("limits"));
+        let tools = |text: &str| {
+            fs::write(&path, text).unwrap();
+            load(&path, &limits).tools
+        };
+        let all = Some(Tool::ALL.to_vec());
+        // Files from 1.0.0, and any that cannot be used, keep showing everything.
+        assert_eq!(
+            tools(r#"{"desktop":true,"taskbar":false,"position":[1,2]}"#),
+            all
+        );
+        assert_eq!(tools(r#"{"tools":[]}"#), all);
+        assert_eq!(tools("bad"), all);
+        assert_eq!(
+            tools(r#"{"tools":["claude","codex"]}"#),
+            Some(vec![Tool::Claude, Tool::Codex])
+        );
+        assert_eq!(
+            tools(r#"{"tools":["claude","claude"]}"#),
+            Some(vec![Tool::Claude])
+        );
+        fs::remove_file(&path).unwrap();
+        assert_eq!(load(&path, &limits).tools, None);
+        fs::write(&limits, "{}").unwrap();
+        assert_eq!(load(&path, &limits).tools, all);
+    }
+    #[test]
+    fn first_run_is_not_saved() {
+        let mut current = Current::default();
+        current.modes.position = Some((5, 5));
+        assert!(!current.needs_save());
+        current.modes.tools = Some(vec![Tool::Claude]);
+        assert!(current.needs_save());
+        current.saved = current.modes.clone();
+        assert!(!current.needs_save());
     }
 }

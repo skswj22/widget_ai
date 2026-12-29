@@ -45,6 +45,10 @@ fn find_program(name: &str, path: &OsStr) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
+pub fn installed(tool: Tool) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| find_program(tool.program(), &path).is_some())
+}
+
 fn query(program: &str, args: &[&str], input: Option<&str>) -> Option<String> {
     let program = find_program(program, &std::env::var_os("PATH")?)?;
     run(&program, args, input)
