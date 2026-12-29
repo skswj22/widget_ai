@@ -68,19 +68,7 @@ pub(super) fn recent(now: i64) -> Windows {
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(&home).join(".codex"));
     let mut files = Vec::new();
-    fn visit(dir: &Path, files: &mut Vec<PathBuf>) {
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                    visit(&path, files)
-                } else if path.extension().is_some_and(|e| e == "jsonl") {
-                    files.push(path)
-                }
-            }
-        }
-    }
-    visit(&root.join("sessions"), &mut files);
+    super::jsonl_files(&root.join("sessions"), &mut files);
     files.sort_by_cached_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
     for file in files {
         let Ok(file) = fs::File::open(file) else {

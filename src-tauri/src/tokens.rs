@@ -1,0 +1,244 @@
+use crate::model::{Daily, Tool};
+use chrono::{DateTime, Local, NaiveDate};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    fs,
+    io::{BufRead, BufReader, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+#[derive(Default)]
+pub struct TokenIndex {
+    files: HashMap<PathBuf, FileUsage>,
+}
+
+#[derive(Default)]
+struct FileUsage {
+    created: Option<SystemTime>,
+    changed: Option<SystemTime>,
+    offset: u64,
+    last_total: u64,
+    days: HashMap<NaiveDate, u64>,
+    messages: HashMap<String, (i64, NaiveDate, u64)>,
+}
+
+impl FileUsage {
+    fn update(&mut self, tool: Tool, path: &Path, since: NaiveDate) -> std::io::Result<()> {
+        let file = fs::File::open(path)?;
+        let meta = file.metadata()?;
+        let created = meta.created().ok();
+        let changed = meta.modified().ok();
+        if self.created != created
+            || meta.len() < self.offset
+            || (self.offset == meta.len() && self.changed != changed)
+        {
+            *self = Self::default();
+            self.created = created;
+        }
+        if self.changed == changed && self.offset == meta.len() {
+            return Ok(());
+        }
+        let mut reader = BufReader::new(file);
+        reader.seek(SeekFrom::Start(self.offset))?;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 || line.last() != Some(&b'\n') {
+                break;
+            }
+            self.offset += line.len() as u64;
+            let needle = if tool == Tool::Codex {
+                b"\"total_token_usage\"".as_slice()
+            } else {
+                b"\"usage\"".as_slice()
+            };
+            if memchr::memmem::find(&line, needle).is_none() {
+                continue;
+            }
+            let Ok(event) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            let Some(time) = event["timestamp"]
+                .as_str()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            else {
+                continue;
+            };
+            let date = time.with_timezone(&Local).date_naive();
+            if tool == Tool::Codex {
+                if event["payload"]["type"] != "token_count" {
+                    continue;
+                }
+                let Some(total) =
+                    event["payload"]["info"]["total_token_usage"]["total_tokens"].as_u64()
+                else {
+                    continue;
+                };
+                let delta = total.checked_sub(self.last_total).unwrap_or(total);
+                self.last_total = total;
+                if date >= since {
+                    *self.days.entry(date).or_default() += delta;
+                }
+            } else if date >= since && event["type"] == "assistant" {
+                let msg = &event["message"];
+                let usage = &msg["usage"];
+                let Some(id) = msg["id"].as_str().or_else(|| event["uuid"].as_str()) else {
+                    continue;
+                };
+                if !usage.is_object() {
+                    continue;
+                }
+                let tokens = [
+                    "input_tokens",
+                    "cache_creation_input_tokens",
+                    "cache_read_input_tokens",
+                    "output_tokens",
+                ]
+                .iter()
+                .map(|key| usage[*key].as_u64().unwrap_or(0))
+                .sum();
+                let stamp = time.timestamp_millis();
+                if self.messages.get(id).is_none_or(|m| stamp >= m.0) {
+                    self.messages.insert(id.to_owned(), (stamp, date, tokens));
+                }
+            }
+        }
+        self.changed = changed;
+        self.messages.retain(|_, m| m.1 >= since);
+        self.days.retain(|d, _| *d >= since);
+        Ok(())
+    }
+}
+
+impl TokenIndex {
+    pub fn read(&mut self, tool: Tool, root: &Path, now: DateTime<Local>) -> Option<Daily> {
+        let dirs = match tool {
+            Tool::Codex => &["sessions", "archived_sessions"][..],
+            Tool::Claude => &["projects"][..],
+            Tool::Agy => return None,
+        };
+        let today = now.date_naive();
+        let yesterday = today.pred_opt()?;
+        let mut files = Vec::new();
+        for dir in dirs {
+            crate::providers::jsonl_files(&root.join(dir), &mut files);
+        }
+        if files.is_empty() {
+            return None;
+        }
+        let mut daily = Daily::default();
+        let mut messages = HashMap::new();
+        let mut seen = std::collections::HashSet::new();
+        for path in files {
+            if path
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .is_some_and(|t| DateTime::<Local>::from(t).date_naive() < yesterday)
+            {
+                continue;
+            }
+            let usage = self.files.entry(path.clone()).or_default();
+            usage.update(tool, &path, yesterday).ok()?;
+            seen.insert(path);
+            daily.today += usage.days.get(&today).copied().unwrap_or(0);
+            daily.yesterday += usage.days.get(&yesterday).copied().unwrap_or(0);
+            for (id, item) in &usage.messages {
+                if messages
+                    .get(id)
+                    .is_none_or(|old: &(i64, NaiveDate, u64)| item.0 >= old.0)
+                {
+                    messages.insert(id.clone(), *item);
+                }
+            }
+        }
+        for (_, date, tokens) in messages.into_values() {
+            if date == today {
+                daily.today += tokens
+            }
+            if date == yesterday {
+                daily.yesterday += tokens
+            }
+        }
+        self.files.retain(|path, _| seen.contains(path));
+        Some(daily)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn sample(
+        tool: Tool,
+        text: &str,
+        check: impl FnOnce(&mut TokenIndex, &Path, &Path, DateTime<Local>),
+    ) {
+        let root =
+            std::env::temp_dir().join(format!("widget-tokens-{:?}", std::thread::current().id()));
+        let folder = root.join(if tool == Tool::Codex {
+            "sessions"
+        } else {
+            "projects"
+        });
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("sample.jsonl");
+        fs::write(&file, text).unwrap();
+        let now = Local.with_ymd_and_hms(2026, 12, 29, 12, 0, 0).unwrap();
+        check(&mut TokenIndex::default(), &root, &file, now);
+        fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn codex_delta_midnight() {
+        let line = |day: i32, count: u64| {
+            serde_json::json!({"timestamp":format!("2026-12-{day}T10:00:00+09:00"),"payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":count}}}}).to_string()
+        };
+        let data = [line(28, 100), line(29, 135), line(29, 135)].join("\n") + "\n";
+        sample(Tool::Codex, &data, |index, root, _, now| {
+            assert_eq!(
+                index.read(Tool::Codex, root, now),
+                Some(Daily {
+                    today: 35,
+                    yesterday: 100
+                })
+            );
+        });
+    }
+
+    #[test]
+    fn claude_duplicate_and_cache() {
+        let line = |output| {
+            serde_json::json!({"timestamp":"2026-12-29T10:00:00+09:00","type":"assistant","message":{"id":"a","usage":{"input_tokens":5,"cache_creation_input_tokens":2,"cache_read_input_tokens":4,"output_tokens":output}}}).to_string()
+        };
+        let data = [line(1), line(3)].join("\n") + "\n";
+        sample(Tool::Claude, &data, |index, root, _, now| {
+            assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 14);
+        });
+    }
+
+    #[test]
+    fn partial_line_then_append() {
+        use std::io::Write;
+        let line = r#"{"type":"assistant","timestamp":"2026-12-29T10:00:00+09:00","message":{"id":"a","usage":{"input_tokens":9}}}"#;
+        sample(
+            Tool::Claude,
+            &line[..line.len() - 1],
+            |index, root, file, now| {
+                assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 0);
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(file)
+                    .unwrap()
+                    .write_all(b"}\n")
+                    .unwrap();
+                assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 9);
+                assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 9);
+                fs::write(file, "").unwrap();
+                assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 0);
+            },
+        );
+    }
+}

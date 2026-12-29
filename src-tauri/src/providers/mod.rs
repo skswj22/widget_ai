@@ -4,8 +4,10 @@ mod codex;
 use crate::model::{Limit, Reading, Tool, mask_email};
 use serde_json::Value;
 use std::{
+    fs,
     io::{BufRead, BufReader, Write},
     os::windows::process::CommandExt,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -144,5 +146,17 @@ mod tests {
         let (five, week) = codex::limits(events.lines(), 10);
         assert_eq!(five.unwrap().used, 34.);
         assert_eq!(week.unwrap().used, 18.);
+    }
+}
+pub(crate) fn jsonl_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                jsonl_files(&path, files)
+            } else if path.extension().is_some_and(|e| e == "jsonl") {
+                files.push(path)
+            }
+        }
     }
 }

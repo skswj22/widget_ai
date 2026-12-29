@@ -3586,6 +3586,7 @@ name = "widget_ai"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "memchr",
  "serde",
  "serde_json",
  "tauri",
