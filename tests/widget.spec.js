@@ -84,13 +84,17 @@ test.describe('app window', () => {
       const callbacks = []
       const handlers = {}
       window.calls = []
-      window.emit = (event, payload) => callbacks[handlers[event]]({ event, payload })
+      // Like Tauri: a listener bound to no window hears events meant for every window.
+      window.emit = (event, payload, to = label) => {
+        const { target, handler } = handlers[event]
+        if (target.kind === 'Any' || target.label === to) callbacks[handler]({ event, payload })
+      }
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label }, currentWebview: { label, windowLabel: label } },
         transformCallback: callback => callbacks.push(callback) - 1,
         invoke: async (cmd, args) => {
           window.calls.push([cmd, args])
-          if (cmd === 'plugin:event|listen') handlers[args.event] = args.handler
+          if (cmd === 'plugin:event|listen') handlers[args.event] = args
           return { snapshot, picker }[cmd] ?? null
         }
       }
@@ -173,6 +177,13 @@ test.describe('app window', () => {
     for (const name of ['Claude', 'Antigravity', 'Codex']) await page.getByRole('checkbox', { name }).uncheck()
     await expect(page.locator('.tag')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '완료' })).toBeDisabled()
+  })
+
+  test('settings_open_in_one_window', async ({ page }) => {
+    await open(page, 'widget')
+    await page.evaluate(() => window.emit('open-settings', null, 'popup'))
+    await page.waitForTimeout(200)
+    await expect(page.locator('.tool')).toHaveCount(0)
   })
 
   test('settings_survive_updates', async ({ page }) => {

@@ -1,3 +1,4 @@
+use super::setup::{Place, settings_place};
 use crate::claude::link::{self, LinkPaths, LinkState};
 use crate::ui::{
     Mini,
@@ -129,7 +130,7 @@ impl Current {
 #[derive(Default)]
 pub struct Shared(Mutex<Current>);
 impl Shared {
-    fn modes(&self) -> Modes {
+    pub(super) fn modes(&self) -> Modes {
         self.0.lock().unwrap().modes.clone()
     }
     fn flush(&self) {
@@ -186,9 +187,10 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         link_checked(link),
         None::<&str>,
     )?;
+    let settings = MenuItem::with_id(app, "settings", "설정...", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&desktop, &taskbar, &claude, &line, &quit])?;
+    let menu = Menu::with_items(app, &[&desktop, &taskbar, &claude, &line, &settings, &quit])?;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("AI 사용량")
         .menu(&menu);
@@ -216,7 +218,8 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
 
 fn apply(app: &AppHandle) {
     let modes = app.state::<Shared>().modes();
-    app.state::<Mini>().set_visible(modes.taskbar);
+    app.state::<Mini>()
+        .set_visible(modes.taskbar && modes.tools.is_some());
     if let Some(controls) = app.try_state::<Controls>() {
         let _ = controls.desktop.set_checked(modes.desktop);
         let _ = controls.taskbar.set_checked(modes.taskbar);
@@ -234,7 +237,7 @@ fn apply(app: &AppHandle) {
     }
 }
 
-fn change(app: &AppHandle, edit: impl FnOnce(&mut Modes)) {
+pub(super) fn change(app: &AppHandle, edit: impl FnOnce(&mut Modes)) {
     edit(&mut app.state::<Shared>().0.lock().unwrap().modes);
     apply(app);
 }
@@ -290,6 +293,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
         "desktop" => change(app, |m| m.desktop = !m.desktop),
         "taskbar" => change(app, |m| m.taskbar = !m.taskbar),
         "claude-link" => toggle_link(app),
+        "settings" => open_settings(app),
         "quit" => {
             app.state::<Shared>().flush();
             app.exit(0)
@@ -306,12 +310,12 @@ fn size(window: &WebviewWindow) -> Option<Size> {
     })
 }
 
-fn place_desktop(widget: &WebviewWindow) {
-    let shared = widget.state::<Shared>();
-    let mut monitors = widget.available_monitors().unwrap_or_default();
+/// Work areas of all monitors, the primary one first.
+fn work_areas(window: &WebviewWindow) -> Vec<Rect> {
+    let mut monitors = window.available_monitors().unwrap_or_default();
     // The primary monitor always starts at the origin.
     monitors.sort_by_key(|m| (m.position().x, m.position().y) != (0, 0));
-    let areas: Vec<_> = monitors
+    monitors
         .iter()
         .map(|m| {
             let area = m.work_area();
@@ -322,7 +326,12 @@ fn place_desktop(widget: &WebviewWindow) {
                 bottom: area.position.y + area.size.height as i32,
             }
         })
-        .collect();
+        .collect()
+}
+
+fn place_desktop(widget: &WebviewWindow) {
+    let shared = widget.state::<Shared>();
+    let areas = work_areas(widget);
     let Some(next) =
         size(widget).and_then(|size| restore_position(shared.modes().position, size, &areas))
     else {
@@ -334,10 +343,47 @@ fn place_desktop(widget: &WebviewWindow) {
 }
 
 fn anchor_popup(popup: &WebviewWindow) {
-    if let (Some((anchor, area)), Some(size)) = (popup.state::<Mini>().bounds(), size(popup)) {
-        let r = place_popup(anchor, area, size);
-        let _ = popup.set_position(PhysicalPosition::new(r.left, r.top));
+    let Some(size) = size(popup) else {
+        return;
+    };
+    let place = match popup.state::<Mini>().bounds() {
+        Some((anchor, area)) => {
+            let r = place_popup(anchor, area, size);
+            Some((r.left, r.top))
+        }
+        // The settings can open while the taskbar widget is off.
+        None => restore_position(None, size, &work_areas(popup)),
+    };
+    if let Some((x, y)) = place {
+        let _ = popup.set_position(PhysicalPosition::new(x, y));
     }
+}
+
+fn show_popup(popup: &WebviewWindow) {
+    anchor_popup(popup);
+    let _ = popup.show();
+    activate(popup);
+}
+
+fn open_settings(app: &AppHandle) {
+    let (Some(widget), Some(popup)) = (
+        app.get_webview_window("widget"),
+        app.get_webview_window("popup"),
+    ) else {
+        return;
+    };
+    let visible = |window: &WebviewWindow| window.is_visible().unwrap_or(false);
+    let target = match settings_place(visible(&widget), visible(&popup)) {
+        Place::Widget => {
+            activate(&widget);
+            widget
+        }
+        Place::Popup => {
+            show_popup(&popup);
+            popup
+        }
+    };
+    let _ = app.emit_to(target.label(), "open-settings", ());
 }
 
 fn activate(window: &WebviewWindow) -> bool {
@@ -374,11 +420,7 @@ pub fn mini_click(app: &AppHandle) {
     match on_mini_click(desktop_visible, popup_visible, activated) {
         Action::FocusDesktop => {}
         Action::ClosePopup => hide_popup(app),
-        Action::OpenPopup => {
-            anchor_popup(&popup);
-            let _ = popup.show();
-            activate(&popup);
-        }
+        Action::OpenPopup => show_popup(&popup),
     }
 }
 

@@ -6,7 +6,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             usage::refresh::snapshot,
             ui::modes::close_popup,
-            ui::modes::show_menu
+            ui::modes::show_menu,
+            ui::setup::picker,
+            ui::setup::choose_tools
         ])
         .on_menu_event(|app, event| ui::modes::on_menu(app, event.id().as_ref()))
         .on_window_event(ui::modes::on_window_event)

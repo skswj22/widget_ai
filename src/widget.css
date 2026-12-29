@@ -41,7 +41,7 @@ h2 { margin: 0 0 14px }
 .tool.drag { z-index: 1; background: #262626; box-shadow: 0 8px 22px #000c; cursor: grabbing }
 .tool img { width: 22px }
 .grip { color: #888; font-size: 15px; line-height: 1 }
-.tool input { width: 18px; height: 18px; margin: 0; accent-color: #8ee6c0; cursor: pointer }
+.tool input { width: 18px; height: 18px; margin: 0; accent-color: #8ee6c0; color-scheme: dark; cursor: pointer }
 .name { flex: 1; font-size: 13px; font-weight: 600 }
 .name small { margin-left: 9px; font-weight: 400 }
 .off .name, .off img { opacity: .55 }
