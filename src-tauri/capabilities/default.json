@@ -1,5 +1,5 @@
 {
   "identifier": "default",
   "windows": ["widget"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-set-size"]
 }
