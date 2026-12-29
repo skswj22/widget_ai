@@ -27,6 +27,7 @@ Name "widget hook test"
   !macroend
   !include "${HOOKS}"
   Var UpdateMode
+  Var DeleteAppDataCheckboxState
   OutFile "${OUT}\setup.exe"
   InstallDir "$LOCALAPPDATA\widget_ai"
   !insertmacro MUI_PAGE_DIRECTORY
@@ -62,6 +63,10 @@ Name "widget hook test"
     ${IfNot} ${Errors}
       StrCpy $UpdateMode 1
     ${EndIf}
+    ${GetOptions} $0 "/DELETEAPPDATA" $DeleteAppDataCheckboxState
+    ${IfNot} ${Errors}
+      StrCpy $DeleteAppDataCheckboxState 1
+    ${EndIf}
   FunctionEnd
 
   Section Uninstall
@@ -70,5 +75,6 @@ Name "widget hook test"
     Delete "$INSTDIR\widget-statusline.exe"
     Delete "$INSTDIR\uninstall.exe"
     RMDir "$INSTDIR"
+    !insertmacro NSIS_HOOK_POSTUNINSTALL
   SectionEnd
 !endif

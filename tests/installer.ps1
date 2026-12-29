@@ -28,6 +28,7 @@ if ($Mode -eq 'Hooks') {
         $log = Join-Path $dir 'calls.log'
         $app = Join-Path $dir 'app'
         $helper = Join-Path $app 'widget-statusline.exe'
+        $data = Join-Path $dir 'local/widget_ai'
         $env:LOCALAPPDATA = Join-Path $dir 'local'
         function Invoke-Step([string]$name, [string]$exe, [string]$flags, [int]$code, [string]$calls, [bool]$kept) {
             Remove-Item $log -ErrorAction SilentlyContinue
@@ -62,6 +63,14 @@ if ($Mode -eq 'Hooks') {
         try {
             Invoke-Step 'uninstall_removes_busy_helper' $remove "/S _?=$app" 0 '--prepare-uninstall --reinstalling' $false
         } finally { Stop-Process $busy -ErrorAction SilentlyContinue }
+        $null = New-Item -ItemType Directory -Force $data
+        foreach ($name in 'modes.json','claude-limits.json') { Set-Content "$data/$name" '{}' }
+        Invoke-Step 'install_before_data' $setup "/S /D=$app" 0 '--finish-install' $true
+        Invoke-Step 'uninstall_keeps_data' $remove "/S _?=$app" 0 '--prepare-uninstall --reinstalling' $false
+        if (!(Test-Path "$data/modes.json")) { throw '선택하지 않은 앱 데이터가 지워졌습니다.' }
+        Invoke-Step 'install_with_data' $setup "/S /D=$app" 0 '--finish-install' $true
+        Invoke-Step 'uninstall_deletes_data' $remove "/S /DELETEAPPDATA _?=$app" 0 '--prepare-uninstall --reinstalling' $false
+        if (Test-Path $data) { throw '앱 데이터가 남았습니다.' }
         Invoke-Step 'install_last' $setup "/S /D=$app" 0 '--finish-install' $true
         # The temporary copy keeps running after the first process ends.
         Remove-Item $log

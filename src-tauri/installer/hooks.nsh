@@ -68,3 +68,15 @@ FunctionEnd
     !insertmacro WIDGET_FREE_HELPER
   ${EndIf}
 !macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Tauri's "Delete the application data" only knows the folder named after the bundle id.
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode != 1
+    ReadEnvStr $1 LOCALAPPDATA ; where the app looks too
+    Delete "$1\widget_ai\modes.json"
+    Delete "$1\widget_ai\claude-limits.json"
+    Delete "$1\widget_ai\claude-link.lock"
+    RMDir "$1\widget_ai"
+  ${EndIf}
+!macroend
