@@ -11,9 +11,9 @@ use std::{
 use tauri::{AppHandle, Manager};
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::*,
-        System::{Com::*, LibraryLoader::GetModuleHandleW},
+        System::{Com::*, LibraryLoader::GetModuleHandleW, Registry::*},
         UI::{Accessibility::*, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
     },
     core::{Result, w},
@@ -142,14 +142,15 @@ fn reposition(hwnd: HWND, reset: bool) {
         return;
     };
     let next = if visible { locate(&automation) } else { None };
-    let Some((next, changed)) = STATE.with_borrow_mut(|state| {
+    let Some((next, changed, values)) = STATE.with_borrow_mut(|state| {
         let state = state.as_mut()?;
         *state.mini.bounds.lock().unwrap() = next;
         if reset {
             state.placement.invalidate()
         }
         let changed = state.placement.update(next.map(|p| p.0));
-        Some((next, changed))
+        let values = *state.mini.data.lock().unwrap();
+        Some((next, changed, values))
     }) else {
         return;
     };
@@ -173,30 +174,72 @@ fn reposition(hwnd: HWND, reset: bool) {
                     SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
             }
-            let _ = InvalidateRect(Some(hwnd), None, false);
+            draw(hwnd, r.width(), r.height(), values);
         } else if IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
 }
 
-fn paint(hwnd: HWND) {
-    let values = STATE
-        .with_borrow(|state| state.as_ref().map(|s| *s.mini.data.lock().unwrap()))
-        .unwrap_or_default();
+// Pastel green, 0xAARRGGBB.
+const ACCENT: u32 = 0xff8e_e6c0;
+
+fn light_taskbar() -> bool {
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
     unsafe {
-        let mut paint = PAINTSTRUCT::default();
-        let dc = BeginPaint(hwnd, &mut paint);
-        let mut bounds = RECT::default();
-        let _ = GetClientRect(hwnd, &mut bounds);
-        let background = CreateSolidBrush(COLORREF(0x171717));
-        FillRect(dc, &bounds, background);
-        let _ = DeleteObject(background.into());
-        let compact = bounds.right < (GetDpiForWindow(hwnd) * 80 / 96) as i32;
-        let font_size = if compact { 10 } else { 13 };
-        let margin = if compact { 1 } else { 6 };
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&mut size),
+        )
+        .is_ok()
+            && value == 1
+    }
+}
+
+/// Turns white-on-black text into premultiplied ARGB. Alpha never reaches 0, because Windows
+/// passes clicks on fully transparent pixels to the taskbar.
+fn text_pixel(pixel: u32, light: bool) -> u32 {
+    let coverage = (pixel & 0xff).max(1);
+    let color = if light || coverage == 1 { 0 } else { coverage };
+    (coverage << 24) | (color * 0x01_0101)
+}
+
+fn draw(hwnd: HWND, width: i32, height: i32, values: [Option<f64>; 2]) {
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd) as i32;
+        let compact = width < dpi * 80 / 96;
+        // Segoe UI would overlap in the compact width.
+        let (face, font_size, bar, left, right) = if compact {
+            (w!("Bahnschrift SemiCondensed"), 11, 2, 4, 0)
+        } else {
+            (w!("Segoe UI"), 14, 3, 9, 3)
+        };
+        let scale = |n: i32| (n * dpi + 48) / 96;
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let Ok(bitmap) = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            return;
+        };
+        let dc = CreateCompatibleDC(None);
+        let old_bitmap = SelectObject(dc, bitmap.into());
         let font = CreateFontW(
-            -((GetDpiForWindow(hwnd) * font_size / 96) as i32),
+            -scale(font_size),
             0,
             0,
             0,
@@ -207,22 +250,23 @@ fn paint(hwnd: HWND) {
             DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,
             CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
+            // ClearType needs an opaque background.
+            ANTIALIASED_QUALITY,
             DEFAULT_PITCH.0 as u32,
-            w!("Segoe UI"),
+            face,
         );
-        let old = SelectObject(dc, font.into());
+        let old_font = SelectObject(dc, font.into());
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, COLORREF(0xffffff));
-        let height = bounds.bottom / 2;
         for (index, label) in ["Codex", "Claude"].iter().enumerate() {
+            let index = index as i32;
             let mut row = RECT {
-                left: margin,
-                top: index as i32 * height,
-                right: bounds.right - margin,
-                bottom: (index as i32 + 1) * height,
+                left: scale(left),
+                top: index * height / 2,
+                right: width - scale(right),
+                bottom: (index + 1) * height / 2,
             };
-            let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+            let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP;
             DrawTextW(
                 dc,
                 &mut label.encode_utf16().collect::<Vec<_>>(),
@@ -231,14 +275,49 @@ fn paint(hwnd: HWND) {
             );
             DrawTextW(
                 dc,
-                &mut percent(values[index]).encode_utf16().collect::<Vec<_>>(),
+                &mut percent(values[index as usize])
+                    .encode_utf16()
+                    .collect::<Vec<_>>(),
                 &mut row,
                 flags | DT_RIGHT,
             );
         }
-        SelectObject(dc, old);
+        let _ = GdiFlush();
+        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (width * height) as usize);
+        let light = light_taskbar();
+        let inset = scale(2);
+        for (i, pixel) in pixels.iter_mut().enumerate() {
+            let (x, y) = (i as i32 % width, i as i32 / width);
+            *pixel = if x < scale(bar) && y >= inset && y < height - inset {
+                ACCENT
+            } else {
+                text_pixel(*pixel, light)
+            };
+        }
+        let _ = UpdateLayeredWindow(
+            hwnd,
+            None,
+            None,
+            Some(&SIZE {
+                cx: width,
+                cy: height,
+            }),
+            Some(dc),
+            Some(&POINT::default()),
+            COLORREF(0),
+            Some(&BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+                ..Default::default()
+            }),
+            ULW_ALPHA,
+        );
+        SelectObject(dc, old_font);
+        SelectObject(dc, old_bitmap);
         let _ = DeleteObject(font.into());
-        let _ = EndPaint(hwnd, &paint);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(dc);
     }
 }
 
@@ -258,7 +337,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
     match message {
         WM_TIMER => reposition(hwnd, false),
-        WM_PAINT => paint(hwnd),
         WM_LBUTTONUP => on_main(crate::modes::mini_click),
         WM_RBUTTONUP => on_main(crate::modes::mini_menu),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
@@ -296,7 +374,7 @@ fn run(app: AppHandle, mini: Mini) -> Result<()> {
         };
         RegisterClassW(&wc);
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
             class,
             w!("AI 사용량 미니"),
             WS_POPUP,
@@ -334,6 +412,13 @@ mod tests {
         model::{Limit, Reading, Tool},
         refresh::Snapshot,
     };
+    #[test]
+    fn transparent_but_clickable() {
+        assert_eq!(text_pixel(0, false), 0x0100_0000);
+        assert_eq!(text_pixel(0, true), 0x0100_0000);
+        assert_eq!(text_pixel(0x80_8080, false), 0x8080_8080);
+        assert_eq!(text_pixel(0xff_ffff, true), 0xff00_0000);
+    }
     #[test]
     fn unknown_is_dash_not_zero() {
         let mini = Mini::default();
