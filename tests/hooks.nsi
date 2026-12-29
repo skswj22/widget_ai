@@ -51,8 +51,7 @@ Name "widget hook test"
     SetOutPath $INSTDIR
     !insertmacro NSIS_HOOK_PREINSTALL
     File "${OUT}\app.exe"
-    FileOpen $0 "$INSTDIR\helper.txt" w
-    FileClose $0
+    File "/oname=widget-statusline.exe" "${OUT}\app.exe"
     WriteUninstaller "$INSTDIR\uninstall.exe"
     !insertmacro NSIS_HOOK_POSTINSTALL
   SectionEnd
@@ -68,7 +67,7 @@ Name "widget hook test"
   Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
     Delete "$INSTDIR\app.exe"
-    Delete "$INSTDIR\helper.txt"
+    Delete "$INSTDIR\widget-statusline.exe"
     Delete "$INSTDIR\uninstall.exe"
     RMDir "$INSTDIR"
   SectionEnd

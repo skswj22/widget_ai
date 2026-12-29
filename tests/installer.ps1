@@ -27,12 +27,14 @@ if ($Mode -eq 'Hooks') {
         if ($LASTEXITCODE -ne 0) { throw '설치 훅 컴파일 실패' }
         $log = Join-Path $dir 'calls.log'
         $app = Join-Path $dir 'app'
+        $helper = Join-Path $app 'widget-statusline.exe'
+        $env:LOCALAPPDATA = Join-Path $dir 'local'
         function Invoke-Step([string]$name, [string]$exe, [string]$flags, [int]$code, [string]$calls, [bool]$kept) {
             Remove-Item $log -ErrorAction SilentlyContinue
             $proc = Start-Process $exe -ArgumentList $flags -Wait -PassThru
             $actual = (Get-Content $log -ErrorAction SilentlyContinue) -join '|'
-            if ($proc.ExitCode -ne $code -or $actual -ne $calls -or (Test-Path "$app/helper.txt") -ne $kept) {
-                throw "$name 실패: 종료 코드 $($proc.ExitCode), 호출 '$actual', 보조 파일 $(Test-Path "$app/helper.txt")"
+            if ($proc.ExitCode -ne $code -or $actual -ne $calls -or (Test-Path "$helper") -ne $kept) {
+                throw "$name 실패: 종료 코드 $($proc.ExitCode), 호출 '$actual', 보조 파일 $(Test-Path "$helper")"
             }
             Write-Output "${name}: 통과"
         }
@@ -46,14 +48,29 @@ if ($Mode -eq 'Hooks') {
         Set-Content "$dir/fail" ''
         Invoke-Step 'failed_restore_stops_replace' $remove "/S _?=$app" 1 '--prepare-uninstall --reinstalling' $true
         Remove-Item "$dir/fail"
+        # Claude can be running the helper at any moment.
+        function Start-Helper {
+            Copy-Item "$env:WINDIR/System32/PING.EXE" $helper -Force
+            Start-Process $helper -ArgumentList '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden
+        }
+        $busy = Start-Helper
+        try {
+            Invoke-Step 'update_replaces_busy_helper' $setup "/S /D=$app" 0 '--finish-install' $true
+            if ((Get-FileHash $helper).Hash -ne (Get-FileHash "$dir/app.exe").Hash) { throw '사용 중인 보조 프로그램이 교체되지 않았습니다.' }
+        } finally { Stop-Process $busy -ErrorAction SilentlyContinue }
+        $busy = Start-Helper
+        try {
+            Invoke-Step 'uninstall_removes_busy_helper' $remove "/S _?=$app" 0 '--prepare-uninstall --reinstalling' $false
+        } finally { Stop-Process $busy -ErrorAction SilentlyContinue }
+        Invoke-Step 'install_last' $setup "/S /D=$app" 0 '--finish-install' $true
         # The temporary copy keeps running after the first process ends.
         Remove-Item $log
         Start-Process $remove -ArgumentList '/S' -Wait
-        for ($i = 0; $i -lt 100 -and (Test-Path "$app/helper.txt"); $i++) { Start-Sleep -Milliseconds 100 }
-        if ((Test-Path "$app/helper.txt") -or (Get-Content $log) -ne '--prepare-uninstall') { throw 'plain_uninstall 실패' }
+        for ($i = 0; $i -lt 100 -and (Test-Path "$helper"); $i++) { Start-Sleep -Milliseconds 100 }
+        if ((Test-Path "$helper") -or (Get-Content $log) -ne '--prepare-uninstall') { throw 'plain_uninstall 실패' }
         Write-Output 'plain_uninstall: 통과'
         Start-Process $setup -ArgumentList '/S /DEFAULTDIR' -Wait
-        if ((Get-Content "$dir/default.txt") -ne (Join-Path $env:LOCALAPPDATA 'Programs\widget_ai')) { throw 'default_directory 실패' }
+        if ((Get-Content "$dir/default.txt") -ne (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\widget_ai')) { throw 'default_directory 실패' }
         Write-Output 'default_directory: 통과'
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
     return

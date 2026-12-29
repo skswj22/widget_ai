@@ -10,12 +10,33 @@ Function WidgetDefaultDirectory
   !insertmacro WIDGET_DEFAULT_DIRECTORY
 FunctionEnd
 
+; Claude Code starts the helper for every status line update. A running program cannot be
+; replaced or deleted, so wait for a gap and otherwise move it out of the way.
+!macro WIDGET_FREE_HELPER
+  ${For} $1 1 12
+    ClearErrors
+    Delete "$INSTDIR\widget-statusline.exe"
+    ${IfNot} ${Errors}
+      ${Break}
+    ${EndIf}
+    Sleep 250
+  ${Next}
+  ${If} ${FileExists} "$INSTDIR\widget-statusline.exe"
+    GetTempFileName $1
+    Delete $1
+    Rename "$INSTDIR\widget-statusline.exe" $1
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   ; A silent install has no pages.
   ${If} ${Silent}
     !insertmacro WIDGET_DEFAULT_DIRECTORY
     SetOutPath "$INSTDIR"
   ${EndIf}
+  ; Cancelling here has to leave the helper in place, so ask before touching it.
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro WIDGET_FREE_HELPER
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -44,5 +65,6 @@ FunctionEnd
       SetErrorLevel 1
       Abort
     ${EndIf}
+    !insertmacro WIDGET_FREE_HELPER
   ${EndIf}
 !macroend
