@@ -217,6 +217,9 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         taskbar,
         claude,
     });
+    if let Some(widget) = app.get_webview_window("widget") {
+        crate::ui::magnet::attach(&widget);
+    }
     apply(app);
     let handle = app.clone();
     std::thread::spawn(move || {
