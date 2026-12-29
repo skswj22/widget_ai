@@ -23,6 +23,7 @@ pub struct LinkPaths {
 impl LinkPaths {
     pub fn current() -> io::Result<Self> {
         let home = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .filter(|p| !p.is_empty())
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".claude")))
             .ok_or(io::ErrorKind::NotFound)?;
@@ -33,7 +34,19 @@ impl LinkPaths {
             metadata: PathBuf::from(app_data)
                 .join("widget_ai")
                 .join("claude-link.json"),
-        })
+        }
+        .follow_link())
+    }
+
+    /// A link made in another settings folder is still the one to show and restore.
+    fn follow_link(mut self) -> Self {
+        if let Ok(Some(link)) = read_link(&self)
+            && let Ok(raw) = read_optional(&link.settings)
+            && parse_settings(raw.as_deref()).is_ok_and(|v| link.owns(&v))
+        {
+            self.settings = link.settings;
+        }
+        self
     }
 
     /// Claude Code runs this in Git Bash, or in PowerShell without it. A quoted program is a
@@ -80,6 +93,14 @@ struct Link {
     registered: Value,
 }
 
+impl Link {
+    /// Only the command matters: other fields such as padding are the user's to edit.
+    fn owns(&self, settings: &Value) -> bool {
+        let command = self.registered["command"].as_str();
+        command.is_some() && settings["statusLine"]["command"].as_str() == command
+    }
+}
+
 fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -100,49 +121,37 @@ fn parse_settings(bytes: Option<&[u8]>) -> io::Result<Value> {
     Ok(data)
 }
 
+/// Damaged link data counts as none, otherwise nothing could be switched on or off again.
 fn read_link(paths: &LinkPaths) -> io::Result<Option<Link>> {
-    let Some(bytes) = read_optional(&paths.metadata)? else {
-        return Ok(None);
-    };
-    let link: Link = serde_json::from_slice(&bytes)?;
-    if link.settings != paths.settings {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "다른 설정 폴더의 연결입니다",
-        ));
-    }
-    Ok(Some(link))
+    Ok(read_optional(&paths.metadata)?.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
 }
 
 fn current_state(paths: &LinkPaths, settings: &Value, link: Option<&Link>) -> LinkState {
-    let status = settings.get("statusLine");
-    if let Some(link) = link {
-        return if status == Some(&link.registered)
-            && paths
-                .command()
-                .is_ok_and(|command| link.registered["command"] == command)
-        {
+    if let Some(link) = link.filter(|link| link.owns(settings)) {
+        let same = paths.command().is_ok_and(|command| {
+            link.registered["command"]
+                .as_str()
+                .is_some_and(|old| old.eq_ignore_ascii_case(&command))
+        });
+        return if same {
             LinkState::Managed
         } else {
             LinkState::Conflict
         };
     }
-    if status.is_some_and(|v| {
-        v["type"] == "command"
-            && v["command"]
-                .as_str()
-                .and_then(|cmd| legacy_command(paths, cmd))
-                .is_some()
-    }) {
-        return LinkState::Legacy;
+    let status = &settings["statusLine"];
+    let command = status["command"].as_str().unwrap_or_default();
+    if status["type"] == "command" && legacy_command(paths, command).is_some() {
+        LinkState::Legacy
+    } else if mentions_helper(command) {
+        LinkState::Conflict
+    } else {
+        LinkState::Off
     }
-    if status
-        .and_then(|v| v["command"].as_str())
-        .is_some_and(|cmd| cmd.to_ascii_lowercase().contains("widget-statusline.exe"))
-    {
-        return LinkState::Conflict;
-    }
-    LinkState::Off
+}
+
+fn mentions_helper(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("widget-statusline")
 }
 
 fn legacy_command<'a>(paths: &LinkPaths, command: &'a str) -> Option<&'a str> {
@@ -175,7 +184,7 @@ pub fn adopt_existing(paths: &LinkPaths) -> io::Result<LinkState> {
     };
     let raw = read_optional(&paths.settings)?;
     let mut settings = parse_settings(raw.as_deref())?;
-    if settings.get("statusLine") != Some(&link.registered) {
+    if !link.owns(&settings) {
         return Ok(LinkState::Conflict);
     }
     let old = read_optional(&paths.metadata)?;
@@ -183,7 +192,7 @@ pub fn adopt_existing(paths: &LinkPaths) -> io::Result<LinkState> {
         backup(&paths.settings, bytes)?;
     }
     link.registered["command"] = json!(paths.command()?);
-    settings["statusLine"] = link.registered.clone();
+    settings["statusLine"]["command"] = link.registered["command"].clone();
     let bytes = serde_json::to_vec(&link)?;
     replace_if_unchanged(&paths.metadata, old.as_deref(), &bytes)?;
     if let Err(error) = save_settings(&paths.settings, raw.as_deref(), &settings) {
@@ -270,7 +279,28 @@ pub fn set_enabled(paths: &LinkPaths, enabled: bool) -> io::Result<LinkState> {
     let raw = read_optional(&paths.settings)?;
     let mut settings = parse_settings(raw.as_deref())?;
     let link = read_link(paths)?;
-    let state = current_state(paths, &settings, link.as_ref());
+    if !enabled {
+        if let Some(link) = link.as_ref().filter(|link| link.owns(&settings)) {
+            if let Some(bytes) = raw.as_deref() {
+                backup(&paths.settings, bytes)?;
+            }
+            if let Some(original) = &link.original {
+                settings["statusLine"]["command"] = original["command"].clone();
+            } else {
+                settings.as_object_mut().unwrap().remove("statusLine");
+            }
+            save_settings(&paths.settings, raw.as_deref(), &settings)?;
+        }
+        // A status line that wraps the helper by hand still needs the saved command.
+        if !mentions_helper(
+            settings["statusLine"]["command"]
+                .as_str()
+                .unwrap_or_default(),
+        ) {
+            let _ = fs::remove_file(&paths.metadata);
+        }
+    }
+    let state = current_state(paths, &settings, link.as_ref().filter(|_| enabled));
     if state == LinkState::Legacy {
         if enabled {
             return Ok(state);
@@ -322,7 +352,8 @@ pub fn set_enabled(paths: &LinkPaths, enabled: bool) -> io::Result<LinkState> {
         if let Some(bytes) = raw.as_deref() {
             backup(&paths.settings, bytes)?;
         }
-        replace_if_unchanged(&paths.metadata, None, &serde_json::to_vec(&link)?)?;
+        let old = read_optional(&paths.metadata)?;
+        replace_if_unchanged(&paths.metadata, old.as_deref(), &serde_json::to_vec(&link)?)?;
         settings["statusLine"] = registered;
         if let Err(error) = save_settings(&paths.settings, raw.as_deref(), &settings) {
             // Keep the original command if the settings file might already refer to the helper.
@@ -331,19 +362,17 @@ pub fn set_enabled(paths: &LinkPaths, enabled: bool) -> io::Result<LinkState> {
             }
             return Err(error);
         }
-    } else if let Some(link) = link {
-        if let Some(original) = link.original {
-            settings["statusLine"] = original;
-        } else {
-            settings.as_object_mut().unwrap().remove("statusLine");
-        }
-        save_settings(&paths.settings, raw.as_deref(), &settings)?;
-        fs::remove_file(&paths.metadata)?;
     }
     inspect(paths)
 }
 
 pub fn prepare_uninstall(paths: &LinkPaths) -> io::Result<()> {
+    let raw = read_optional(&paths.settings)?.unwrap_or_default();
+    if !mentions_helper(&String::from_utf8_lossy(&raw)) {
+        // Nothing here runs the helper, even if the file is damaged.
+        let _ = fs::remove_file(&paths.metadata);
+        return Ok(());
+    }
     if set_enabled(paths, false)? != LinkState::Off {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -353,15 +382,14 @@ pub fn prepare_uninstall(paths: &LinkPaths) -> io::Result<()> {
     Ok(())
 }
 
+/// Runs for every status line update, so it needs nothing but the saved command.
 pub fn previous_command(paths: &LinkPaths) -> io::Result<Option<String>> {
     let link = read_link(paths)?.ok_or(io::ErrorKind::NotFound)?;
-    if link.registered["command"] != paths.command()? {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
     Ok(link
         .original
         .and_then(|item| item["command"].as_str().map(str::to_owned)))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,11 +430,69 @@ mod tests {
     fn block_uninstall_on_restore_failure() {
         let (_dir, paths) = sample();
         set_enabled(&paths, true).unwrap();
+        let linked = fs::read(&paths.settings).unwrap();
+        let mut access = fs::metadata(&paths.settings).unwrap().permissions();
+        access.set_readonly(true);
+        fs::set_permissions(&paths.settings, access.clone()).unwrap();
+        assert!(prepare_uninstall(&paths).is_err());
+        assert_eq!(fs::read(&paths.settings).unwrap(), linked);
+        #[allow(clippy::permissions_set_readonly_false)]
+        access.set_readonly(false);
+        fs::set_permissions(&paths.settings, access).unwrap();
+        prepare_uninstall(&paths).unwrap();
+        assert!(read(&paths).get("statusLine").is_none());
+    }
+
+    #[test]
+    fn edited_fields_do_not_block() {
+        let (_dir, paths) = sample();
+        let original = json!({"statusLine":{"type":"command","command":"echo a"}});
+        fs::write(&paths.settings, original.to_string()).unwrap();
+        set_enabled(&paths, true).unwrap();
         let mut edited = read(&paths);
         edited["statusLine"]["padding"] = json!(3);
         fs::write(&paths.settings, edited.to_string()).unwrap();
+        assert_eq!(inspect(&paths).unwrap(), LinkState::Managed);
+        prepare_uninstall(&paths).unwrap();
+        assert_eq!(
+            read(&paths)["statusLine"],
+            json!({"type":"command","command":"echo a","padding":3})
+        );
+    }
+
+    #[test]
+    fn unrelated_settings_do_not_block() {
+        let (_dir, paths) = sample();
+        fs::write(&paths.settings, b"{bad").unwrap();
+        prepare_uninstall(&paths).unwrap();
+        fs::write(&paths.settings, b"{bad widget-statusline.exe").unwrap();
         assert!(prepare_uninstall(&paths).is_err());
-        assert_eq!(read(&paths), edited);
+        assert!(paths.helper.exists());
+    }
+
+    #[test]
+    fn keep_key_order() {
+        let (_dir, paths) = sample();
+        let text = r#"{"theme":"dark","statusLine":{"type":"command","command":"a"},"env":{"Z":"1","A":"2"}}"#;
+        fs::write(&paths.settings, text).unwrap();
+        set_enabled(&paths, true).unwrap();
+        set_enabled(&paths, false).unwrap();
+        let compact: String = fs::read_to_string(&paths.settings)
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        assert_eq!(compact, text);
+    }
+
+    #[test]
+    fn previous_command_from_any_folder() {
+        let (_dir, mut paths) = sample();
+        let original = json!({"statusLine":{"type":"command","command":"echo a"}});
+        fs::write(&paths.settings, original.to_string()).unwrap();
+        set_enabled(&paths, true).unwrap();
+        paths.settings = paths.settings.with_file_name("other.json");
+        paths.helper = PathBuf::from("d:/other/widget-statusline.exe");
+        assert_eq!(previous_command(&paths).unwrap().unwrap(), "echo a");
     }
 
     #[test]
@@ -465,6 +551,39 @@ mod tests {
         );
         assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Off);
     }
+
+    #[test]
+    fn wrapped_helper_keeps_working() {
+        let (_dir, paths) = sample();
+        let original = json!({"statusLine":{"type":"command","command":"echo a"}});
+        fs::write(&paths.settings, original.to_string()).unwrap();
+        set_enabled(&paths, true).unwrap();
+        let mut edited = read(&paths);
+        let command = edited["statusLine"]["command"].as_str().unwrap();
+        edited["statusLine"]["command"] = json!(format!("time {command}"));
+        fs::write(&paths.settings, edited.to_string()).unwrap();
+        assert!(prepare_uninstall(&paths).is_err());
+        assert_eq!(read(&paths), edited);
+        assert_eq!(previous_command(&paths).unwrap().unwrap(), "echo a");
+    }
+
+    #[test]
+    fn follow_linked_folder() {
+        let (_dir, mut paths) = sample();
+        set_enabled(&paths, true).unwrap();
+        let linked = paths.settings.clone();
+        paths.settings = linked.with_file_name("other.json");
+        let paths = paths.follow_link();
+        assert_eq!(paths.settings, linked);
+        fs::write(&linked, b"{}").unwrap();
+        let paths = LinkPaths {
+            settings: linked.with_file_name("other.json"),
+            ..paths
+        }
+        .follow_link();
+        assert_ne!(paths.settings, linked);
+    }
+
     #[test]
     fn round_trip_empty() {
         let (_dir, paths) = sample();
@@ -505,9 +624,17 @@ mod tests {
         set_enabled(&paths, true).unwrap();
         let manual = json!({"statusLine":{"type":"command","command":"custom"}});
         fs::write(&paths.settings, manual.to_string()).unwrap();
-        assert_eq!(inspect(&paths).unwrap(), LinkState::Conflict);
-        assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Conflict);
+        assert_eq!(inspect(&paths).unwrap(), LinkState::Off);
+        // The new command can be linked, and restoring brings back that one.
+        assert_eq!(set_enabled(&paths, true).unwrap(), LinkState::Managed);
+        assert_eq!(previous_command(&paths).unwrap().unwrap(), "custom");
+        assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Off);
         assert_eq!(read(&paths), manual);
+        set_enabled(&paths, true).unwrap();
+        fs::write(&paths.settings, manual.to_string()).unwrap();
+        prepare_uninstall(&paths).unwrap();
+        assert_eq!(read(&paths), manual);
+        assert!(!paths.metadata.exists());
     }
 
     #[test]

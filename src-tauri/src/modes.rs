@@ -221,7 +221,7 @@ fn sync_link_menu(app: &AppHandle) {
 
 fn toggle_link(app: &AppHandle) {
     let result = LinkPaths::current().and_then(|paths| {
-        let current = claude_link::inspect(&paths)?;
+        let current = claude_link::adopt_existing(&paths)?;
         if current == LinkState::Conflict {
             return Ok(current);
         }
@@ -230,13 +230,13 @@ fn toggle_link(app: &AppHandle) {
     sync_link_menu(app);
     let text = match result {
         Ok(LinkState::Managed | LinkState::Legacy) => {
-            "기존 상태줄은 그대로 유지됩니다. 반영되지 않으면 새 Claude Code 세션을 열어 주세요."
+            "기존 상태줄은 그대로 유지됩니다. 반영되지 않으면 새 Claude Code 세션을 열어 주세요.".into()
         }
-        Ok(LinkState::Off) => "실시간 연동을 해제했습니다. 사용량은 2분마다 갱신됩니다.",
+        Ok(LinkState::Off) => "실시간 연동을 해제했습니다. 사용량은 2분마다 갱신됩니다.".into(),
         Ok(LinkState::Conflict) => {
-            "기존 상태줄 설정이 변경되어 그대로 두었습니다. 연결 상태를 확인해 주세요."
+            "Claude 설정의 상태줄이 다른 방식으로 widget-statusline.exe를 쓰고 있어 그대로 두었습니다. settings.json의 statusLine을 직접 고친 뒤 다시 선택해 주세요.".into()
         }
-        Err(_) => "Claude 설정을 변경하지 못했습니다. 상태줄 설정과 파일 권한을 확인해 주세요.",
+        Err(error) => format!("Claude 설정을 변경하지 못했습니다.\n\n{error}"),
     };
     let message: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     // The message is short lived and the UTF-16 buffer stays alive throughout the call.
