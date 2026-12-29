@@ -69,8 +69,20 @@ pub(super) fn recent(now: i64) -> Windows {
         .unwrap_or_else(|| Path::new(&home).join(".codex"));
     let mut files = Vec::new();
     super::jsonl_files(&root.join("sessions"), &mut files);
-    files.sort_by_cached_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
+    newest(files, now)
+}
+
+pub(super) fn newest(mut files: Vec<PathBuf>, now: i64) -> Windows {
+    files.sort_by_cached_key(|p| std::cmp::Reverse(super::last_event(p)));
+    let mut best: Option<(String, Value)> = None;
     for file in files {
+        // Sorted by last event, so no later file can hold a newer limit.
+        let known = best
+            .as_ref()
+            .and_then(|b| chrono::DateTime::parse_from_rfc3339(&b.0).ok());
+        if known.is_some_and(|time| super::last_event(&file).is_none_or(|last| time >= last)) {
+            break;
+        }
         let Ok(file) = fs::File::open(file) else {
             continue;
         };
@@ -79,9 +91,11 @@ pub(super) fn recent(now: i64) -> Windows {
             .map_while(Result::ok)
             .filter(|l| l.contains("\"token_count\""))
             .collect();
-        if let Some((_, data)) = latest(lines.iter().map(String::as_str)) {
-            return windows(&data, now);
+        let found = latest(lines.iter().map(String::as_str));
+        if best.as_ref().map(|b| &b.0) < found.as_ref().map(|f| &f.0) {
+            best = found;
         }
     }
-    (None, None)
+    best.map(|(_, data)| windows(&data, now))
+        .unwrap_or_default()
 }

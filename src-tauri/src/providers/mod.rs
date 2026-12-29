@@ -2,10 +2,11 @@ mod agy;
 mod claude;
 mod codex;
 use crate::model::{Limit, Reading, Tool, mask_email};
+use chrono::{DateTime, FixedOffset};
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -122,6 +123,44 @@ pub(crate) fn collect_with_identity(tool: Tool, now: i64) -> (Reading, Option<u6
     };
     (reading, key)
 }
+pub(crate) fn jsonl_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                jsonl_files(&path, files)
+            } else if path.extension().is_some_and(|e| e == "jsonl") {
+                files.push(path)
+            }
+        }
+    }
+}
+
+/// Time of the last record in a session file. The modified time is no substitute: Windows leaves
+/// it stale for as long as the session keeps the file open.
+pub(crate) fn last_event(path: &Path) -> Option<DateTime<FixedOffset>> {
+    let mut file = fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    let mut window = 64 * 1024;
+    loop {
+        let start = length.saturating_sub(window);
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut tail = Vec::new();
+        Read::by_ref(&mut file)
+            .take(window)
+            .read_to_end(&mut tail)
+            .ok()?;
+        let found = tail.rsplit(|byte| *byte == b'\n').find_map(|line| {
+            let event: Value = serde_json::from_slice(line).ok()?;
+            DateTime::parse_from_rfc3339(event["timestamp"].as_str()?).ok()
+        });
+        if found.is_some() || start == 0 {
+            return found;
+        }
+        window *= 8;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,16 +195,33 @@ mod tests {
         assert_eq!(five.unwrap().used, 34.);
         assert_eq!(week.unwrap().used, 18.);
     }
-}
-pub(crate) fn jsonl_files(dir: &Path, files: &mut Vec<PathBuf>) {
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                jsonl_files(&path, files)
-            } else if path.extension().is_some_and(|e| e == "jsonl") {
-                files.push(path)
-            }
-        }
+
+    // Windows leaves the modified time stale while a running session keeps its file open.
+    #[test]
+    fn open_session_wins_over_newer_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, time: &str, used: i64, age: u64| {
+            let path = dir.path().join(name);
+            let event = format!(
+                r#"{{"timestamp":"{time}","payload":{{"type":"token_count","rate_limits":{{"limit_id":"codex","primary":{{"window_minutes":300,"used_percent":{used}}}}}}}}}"#
+            );
+            // A long record without a time must not hide the event before it.
+            fs::write(
+                &path,
+                format!("{event}\n{{\"data\":\"{}\"}}\n", "x".repeat(100_000)),
+            )
+            .unwrap();
+            let modified = std::time::SystemTime::now() - Duration::from_secs(age);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+            path
+        };
+        let open = write("open.jsonl", "2026-12-29T02:56:00Z", 100, 9000);
+        let fork = write("fork.jsonl", "2026-12-29T02:06:00Z", 39, 0);
+        assert_eq!(codex::newest(vec![fork, open], 10).0.unwrap().used, 100.);
     }
 }

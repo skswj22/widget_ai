@@ -132,11 +132,8 @@ impl TokenIndex {
         let mut messages = HashMap::new();
         let mut seen = std::collections::HashSet::new();
         for path in files {
-            if path
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .is_some_and(|t| DateTime::<Local>::from(t).date_naive() < yesterday)
+            if crate::providers::last_event(&path)
+                .is_some_and(|t| t.with_timezone(&Local).date_naive() < yesterday)
             {
                 continue;
             }
@@ -205,6 +202,17 @@ mod tests {
                     yesterday: 100
                 })
             );
+        });
+    }
+
+    #[test]
+    fn session_left_open_for_days() {
+        let data = r#"{"timestamp":"2026-12-29T10:00:00+09:00","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":7}}}}"#.to_owned() + "\n";
+        sample(Tool::Codex, &data, |index, root, file, now| {
+            let opened = SystemTime::from(now) - std::time::Duration::from_secs(5 * 86400);
+            let handle = fs::File::options().write(true).open(file).unwrap();
+            handle.set_modified(opened).unwrap();
+            assert_eq!(index.read(Tool::Codex, root, now).unwrap().today, 7);
         });
     }
 
