@@ -1,4 +1,4 @@
-use crate::model::{Daily, Tool};
+use crate::usage::model::{Daily, Tool};
 use chrono::{DateTime, Days, Local, NaiveDate};
 use serde_json::Value;
 use std::{
@@ -123,7 +123,7 @@ impl TokenIndex {
         let first = today.checked_sub_days(Days::new(6))?;
         let mut files = Vec::new();
         for dir in dirs {
-            crate::providers::jsonl_files(&root.join(dir), &mut files);
+            crate::usage::providers::jsonl_files(&root.join(dir), &mut files);
         }
         if files.is_empty() {
             return None;
@@ -132,7 +132,7 @@ impl TokenIndex {
         let mut messages = HashMap::new();
         let mut seen = std::collections::HashSet::new();
         for path in files {
-            if crate::providers::last_event(&path)
+            if crate::usage::providers::last_event(&path)
                 .is_some_and(|t| t.with_timezone(&Local).date_naive() < first)
             {
                 continue;

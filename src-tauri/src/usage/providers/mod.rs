@@ -1,7 +1,7 @@
 mod agy;
 mod claude;
 mod codex;
-use crate::model::{Limit, Reading, Tool, mask_email};
+use crate::usage::model::{Limit, Reading, Tool, mask_email};
 use chrono::{DateTime, FixedOffset};
 use serde_json::Value;
 use std::{
@@ -126,10 +126,10 @@ pub(crate) fn collect_with_identity(tool: Tool, now: i64) -> (Reading, Option<u6
     }
     (reading.five, reading.week) = match tool {
         Tool::Codex => live.unwrap_or_else(|| codex::recent(now)),
-        Tool::Claude => crate::statusline::location()
+        Tool::Claude => crate::claude::statusline::location()
             .map(|path| {
                 claude::refresh(&path);
-                crate::statusline::read_limits(&path, chrono::Utc::now().timestamp())
+                crate::claude::statusline::read_limits(&path, chrono::Utc::now().timestamp())
             })
             .unwrap_or_default(),
         Tool::Agy => json("agy", &["usage", "--json"])

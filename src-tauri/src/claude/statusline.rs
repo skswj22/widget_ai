@@ -1,4 +1,4 @@
-use crate::model::{Limit, valid_limit};
+use crate::usage::model::{Limit, valid_limit};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{

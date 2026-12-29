@@ -1,5 +1,5 @@
-use crate::claude_link::{self, LinkPaths, LinkState};
-use crate::windows::{
+use crate::claude::link::{self, LinkPaths, LinkState};
+use crate::ui::{
     Mini,
     placement::{Rect, Size, place_popup},
 };
@@ -146,7 +146,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         modes.taskbar,
         None::<&str>,
     )?;
-    let link = LinkPaths::current().and_then(|paths| claude_link::adopt_existing(&paths));
+    let link = LinkPaths::current().and_then(|paths| link::adopt_existing(&paths));
     let claude = CheckMenuItem::with_id(
         app,
         "claude-link",
@@ -213,7 +213,7 @@ fn link_checked(state: io::Result<LinkState>) -> bool {
 }
 
 fn sync_link_menu(app: &AppHandle) {
-    let current = LinkPaths::current().and_then(|paths| claude_link::inspect(&paths));
+    let current = LinkPaths::current().and_then(|paths| link::inspect(&paths));
     if let Some(controls) = app.try_state::<Controls>() {
         let _ = controls.claude.set_checked(link_checked(current));
     }
@@ -221,11 +221,11 @@ fn sync_link_menu(app: &AppHandle) {
 
 fn toggle_link(app: &AppHandle) {
     let result = LinkPaths::current().and_then(|paths| {
-        let current = claude_link::adopt_existing(&paths)?;
+        let current = link::adopt_existing(&paths)?;
         if current == LinkState::Conflict {
             return Ok(current);
         }
-        claude_link::set_enabled(&paths, current == LinkState::Off)
+        link::set_enabled(&paths, current == LinkState::Off)
     });
     sync_link_menu(app);
     let text = match result {

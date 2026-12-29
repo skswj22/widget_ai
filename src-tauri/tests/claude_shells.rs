@@ -7,7 +7,7 @@ use std::{
     path::Path,
     process::{Command, Output, Stdio},
 };
-use widget_ai_lib::claude_link::{LinkPaths, LinkState, set_enabled};
+use widget_ai_lib::claude::link::{LinkPaths, LinkState, set_enabled};
 
 const BASH: &str = r"C:\Program Files\Git\usr\bin\bash.exe";
 const INPUT: &[u8] = br#"{"model":"a b"}"#;

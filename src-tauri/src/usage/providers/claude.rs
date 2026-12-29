@@ -1,7 +1,7 @@
 use super::{Identity, Windows, json};
 use crate::{
-    model::{Limit, valid_limit},
-    statusline,
+    claude::statusline,
+    usage::model::{Limit, valid_limit},
 };
 use chrono::{Datelike, Local, NaiveDate, NaiveTime, TimeZone};
 use serde_json::Value;

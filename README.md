@@ -85,13 +85,14 @@ npx playwright test
 
 | 경로 | 내용 |
 | --- | --- |
-| `src/` | 기본 화면과 상세 화면 |
-| `src-tauri/src/providers/` | 도구별 계정과 한도 조회 |
-| `src-tauri/src/tokens.rs` | 오늘·주간 토큰 집계 |
-| `src-tauri/src/statusline.rs` | Claude 상태줄 전달 |
-| `src-tauri/src/refresh.rs` | 주기적인 갱신과 화면 전달 |
-| `src-tauri/src/modes.rs` | 표시 모드, 팝업, 메뉴, 위치 저장 |
-| `src-tauri/src/windows/` | 작업표시줄 위젯과 위치 계산 |
+| `src/` | 기본 화면과 상세 화면, 로고 |
+| `src-tauri/src/usage/` | 도구별 계정과 한도 조회, 토큰 집계, 주기적인 갱신 |
+| `src-tauri/src/claude/` | Claude 상태줄 전달, 실시간 연동 켜기와 복원 |
+| `src-tauri/src/ui/` | 작업표시줄 위젯, 창 위치, 팝업과 메뉴 |
+| `src-tauri/src/bin/` | 상태줄 보조 프로그램 |
+| `src-tauri/installer/`, `scripts/` | 설치 프로그램 설정과 빌드 |
+| `src-tauri/tests/`, `tests/` | 상태줄, 화면, 설치 프로그램 검사 |
+| `docs/` | 요구사항, 설계, 검증 기록 |
 
 ## 알려진 제한
 

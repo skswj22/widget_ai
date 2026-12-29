@@ -2,7 +2,7 @@
 
 fn main() {
     // The installer and uninstaller call these instead of opening the widget.
-    use widget_ai_lib::claude_link::{LinkPaths, finish_install, prepare_uninstall};
+    use widget_ai_lib::claude::link::{LinkPaths, finish_install, prepare_uninstall};
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let done = match args.first().and_then(|arg| arg.to_str()) {
         Some("--prepare-uninstall") => {

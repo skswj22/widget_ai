@@ -1,6 +1,6 @@
 #[cfg(test)]
-use crate::model::Limit;
-use crate::{
+use crate::usage::model::Limit;
+use crate::usage::{
     model::{Reading, Tool},
     providers,
     tokens::TokenIndex,
@@ -101,8 +101,7 @@ pub fn snapshot(state: State<'_, Shared>) -> Snapshot {
 }
 
 fn publish(app: &AppHandle, state: &RefreshState) {
-    app.state::<crate::windows::Mini>()
-        .update_mini(&state.snapshot);
+    app.state::<crate::ui::Mini>().update_mini(&state.snapshot);
     let _ = app.emit("usage-changed", &state.snapshot);
 }
 
@@ -181,10 +180,13 @@ pub fn start(app: &AppHandle) {
 fn claude_limits(
     state: &RefreshState,
     now: i64,
-) -> (Option<crate::model::Limit>, Option<crate::model::Limit>) {
-    crate::statusline::location()
+) -> (
+    Option<crate::usage::model::Limit>,
+    Option<crate::usage::model::Limit>,
+) {
+    crate::claude::statusline::location()
         .map(|path| {
-            crate::statusline::read_since(&path, now, state.changed_at[index(Tool::Claude)])
+            crate::claude::statusline::read_since(&path, now, state.changed_at[index(Tool::Claude)])
         })
         .unwrap_or_default()
 }

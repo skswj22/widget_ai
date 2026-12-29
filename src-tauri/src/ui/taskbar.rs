@@ -1,5 +1,5 @@
 use super::placement::{Placement, Rect, is_fullscreen, place_mini};
-use crate::refresh::Snapshot;
+use crate::usage::refresh::Snapshot;
 use std::{
     cell::RefCell,
     mem::size_of,
@@ -311,8 +311,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
     match message {
         WM_TIMER => reposition(hwnd, false),
-        WM_LBUTTONUP => on_main(crate::modes::mini_click),
-        WM_RBUTTONUP => on_main(crate::modes::mini_menu),
+        WM_LBUTTONUP => on_main(crate::ui::modes::mini_click),
+        WM_RBUTTONUP => on_main(crate::ui::modes::mini_menu),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         _ => return unsafe { DefWindowProcW(hwnd, message, w, l) },
     }
@@ -374,7 +374,7 @@ fn run(app: AppHandle, mini: Mini) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
+    use crate::usage::{
         model::{Limit, Reading, Tool},
         refresh::Snapshot,
     };
