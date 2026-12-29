@@ -106,3 +106,7 @@ npx playwright test
 - [구현 계획](docs/superpowers/plans/2026-12-29-widget-ai.md)
 - [Windows 실기 검증](docs/windows-verification.md)
 - [Claude Code 상태줄 연동](docs/claude-statusline.md)
+
+## 라이선스
+
+[Apache License 2.0](LICENSE)을 따릅니다. 화면에 쓰인 Codex, Claude, Antigravity 로고의 권리는 각 회사에 있습니다.
