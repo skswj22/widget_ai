@@ -8,20 +8,24 @@ Codex, Claude Code, Antigravity(agy)의 사용량을 한눈에 보여주는 Wind
 
 ## 주요 기능
 
-작업표시줄의 `^` 버튼 왼쪽에는 Codex와 Claude의 5시간 사용률이 항상 보입니다.
+쓰는 도구만 골라 원하는 순서로 볼 수 있습니다. 작업표시줄의 `^` 버튼 왼쪽에는 앞의 두 도구의 5시간 사용률이 항상 보입니다. 하나만 고르면 둘째 줄은 `-`로 표시합니다.
 
 ```text
 Codex    34%
 Claude   76%
 ```
 
-바탕화면 위젯에서는 세 도구의 5시간·주간 사용률과 초기화까지 남은 시간(5시간 / 주간)을 함께 봅니다. 카드를 누르면 계정과 플랜, 오늘과 최근 7일 동안 쓴 토큰이 나옵니다. agy는 Gemini 한도만 표시하며 토큰은 집계하지 않습니다.
+바탕화면 위젯에서는 고른 도구의 5시간·주간 사용률과 초기화까지 남은 시간(5시간 / 주간)을 함께 봅니다. 카드를 누르면 계정과 플랜, 오늘과 최근 7일 동안 쓴 토큰이 나옵니다. agy는 Gemini 한도만 표시하며 토큰은 집계하지 않습니다.
 
 ## 설치와 실행
 
 [릴리스 페이지](https://github.com/skswj22/widget_ai/releases/latest)에서 Windows x64용 설치 파일(`widget_ai_…_x64-setup.exe`)을 내려받아 실행합니다. 서명하지 않은 파일이라 Windows 보안 경고가 뜰 수 있습니다. 위젯과 Claude 상태줄 보조 프로그램이 함께 설치됩니다. 기본 위치는 `%LOCALAPPDATA%\Programs\widget_ai`입니다. 기존 사용자는 위젯을 종료하고 같은 폴더에 설치하세요. 설치 화면에서 이전 버전을 먼저 제거하도록 골라도 Claude 연동은 유지됩니다.
 
 Windows 11에서 사용하며, 표시할 도구의 CLI(`codex`, `claude`, `agy`)가 설치되고 로그인되어 있어야 합니다. PC를 켤 때 자동으로 실행하려면 `Win+R`에서 `shell:startup`을 열고 `widget_ai.exe`의 바로가기를 넣습니다.
+
+### 도구 고르기
+
+처음 실행하면 사용할 도구를 묻습니다. 이 PC에 설치된 도구는 미리 체크되어 있습니다. 줄을 끌어서 순서를 정하고 **완료**를 누르세요. 줄을 선택하고 위아래 방향키를 눌러도 순서가 바뀝니다. 나중에 바꾸려면 위젯을 우클릭하고 **설정...** 을 선택합니다. 고르지 않은 도구는 조회하지 않습니다. 1.0.0에서 업데이트하면 묻지 않고 세 도구를 그대로 표시합니다.
 
 ### Claude Code 상태줄 연결(선택)
 
@@ -35,6 +39,7 @@ Windows 11에서 사용하며, 표시할 도구의 CLI(`codex`, `claude`, `agy`)
 | 팝업 닫기 | 작업표시줄 위젯을 다시 누르거나 바깥을 누릅니다. Esc도 됩니다. |
 | 위젯 옮기기 | 카드를 잡고 끕니다. 위치는 저장됩니다. |
 | 상세 화면 보기 | 카드를 누릅니다. 뒤로 버튼이나 Esc로 돌아옵니다. |
+| 도구와 순서 바꾸기 | 위젯이나 트레이 아이콘을 우클릭하고 **설정...** 을 선택합니다. 저장하지 않으려면 Esc를 누릅니다. |
 | 위젯 켜고 끄기, 종료 | 위젯이나 트레이 아이콘을 우클릭합니다. |
 
 작업표시줄 위젯은 항상 `^` 버튼 바로 왼쪽에 있습니다. 앱을 열고 닫아도 움직이지 않고, 트레이 아이콘 수가 바뀔 때만 `^` 버튼과 함께 움직입니다. 전체화면 앱을 쓰는 동안에는 숨깁니다.
@@ -53,10 +58,11 @@ Windows 11에서 사용하며, 표시할 도구의 CLI(`codex`, `claude`, `agy`)
 
 ## 개인정보
 
-이메일은 `abc***@example.com`처럼 앞 세 글자만 표시하며, 원문을 화면이나 파일에 남기지 않습니다. 위젯이 `%LOCALAPPDATA%\widget_ai`에 직접 저장하는 파일은 두 개입니다.
+이메일은 `abc***@example.com`처럼 앞 세 글자만 표시하며, 원문을 화면이나 파일에 남기지 않습니다. 위젯이 `%LOCALAPPDATA%\widget_ai`에 직접 저장하는 파일은 세 개입니다.
 
-- `modes.json`: 위젯 표시 여부와 위치
+- `modes.json`: 위젯 표시 여부와 위치, 고른 도구와 순서
 - `claude-limits.json`: Claude의 사용률, 초기화 시각, 받은 시각
+- `claude-link.json`: Claude 실시간 연동을 켤 때 저장하는 원래 상태줄 설정. 연동을 끄면 이 설정으로 되돌립니다.
 
 ## 개발
 
@@ -85,10 +91,10 @@ npx playwright test
 
 | 경로 | 내용 |
 | --- | --- |
-| `src/` | 기본 화면과 상세 화면, 로고 |
+| `src/` | 기본·상세·설정 화면, 로고 |
 | `src-tauri/src/usage/` | 도구별 계정과 한도 조회, 토큰 집계, 주기적인 갱신 |
 | `src-tauri/src/claude/` | Claude 상태줄 전달, 실시간 연동 켜기와 복원 |
-| `src-tauri/src/ui/` | 작업표시줄 위젯, 창 위치, 팝업과 메뉴 |
+| `src-tauri/src/ui/` | 작업표시줄 위젯, 창 위치, 팝업과 메뉴, 도구 설정 |
 | `src-tauri/src/bin/` | 상태줄 보조 프로그램 |
 | `src-tauri/installer/`, `scripts/` | 설치 프로그램 설정과 빌드 |
 | `src-tauri/tests/`, `tests/` | 상태줄, 화면, 설치 프로그램 검사 |
@@ -103,7 +109,7 @@ npx playwright test
 ## 문서
 
 - [요구사항과 조회 실증](docs/01-requirements.md)
-- [설계](docs/superpowers/specs/2026-12-29-widget-ai-design.md)
+- [설계](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [도구 고르기 설계](docs/superpowers/specs/2026-12-29-tool-picker-design.md)
 - [구현 계획](docs/superpowers/plans/2026-12-29-widget-ai.md)
 - [Windows 실기 검증](docs/windows-verification.md)
 - [Claude Code 상태줄 연동](docs/claude-statusline.md)

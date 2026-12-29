@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**상태:** 1.0.0에 구현 완료. 아래 체크박스는 갱신하지 않았다.
+
 **Goal:** Windows에서 설치 파일 하나로 위젯을 설치하고, 우클릭 메뉴에서 Claude 실시간 연동을 켜거나 끌 수 있게 한다.
 
 **Architecture:** Tauri NSIS 설치 파일에 기존 위젯과 콘솔 보조 프로그램을 함께 넣는다. Rust가 Claude 사용자 설정의 상태줄 항목만 관리하고, 기존 명령을 보조 프로그램에 전달한다. 업데이트는 연결을 보존하며, 제거는 보조 프로그램 삭제 전에 연결 해제를 확인한다.
