@@ -101,8 +101,27 @@ pub fn forward(
     input: &[u8],
     output: &mut impl Write,
 ) -> io::Result<i32> {
-    let mut child = Command::new(cmd)
-        .args(args)
+    run_command(Command::new(cmd).args(args), input, output)
+}
+
+pub fn forward_managed(
+    command: Option<&str>,
+    input: &[u8],
+    output: &mut impl Write,
+) -> io::Result<i32> {
+    use std::os::windows::process::CommandExt;
+    let Some(command) = command else { return Ok(0) };
+    // Preserve the original shell syntax. Only the saved command is executable, never stdin.
+    let shell = std::env::var_os("ComSpec").unwrap_or_else(|| OsString::from("cmd.exe"));
+    let mut child = Command::new(shell);
+    child
+        .args(["/D", "/S", "/C"])
+        .raw_arg(format!("\"{command}\""));
+    run_command(&mut child, input, output)
+}
+
+fn run_command(command: &mut Command, input: &[u8], output: &mut impl Write) -> io::Result<i32> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -175,6 +194,49 @@ mod tests {
         assert_eq!(read_limits(&path, 4).0, limit(2., 19000));
         store(&path, 5, limit(1., 1000), None).unwrap();
         assert_eq!(read_limits(&path, 5), (limit(1., 1000), None));
+    }
+    #[test]
+    fn forward_quoted_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("한글 이름.ps1");
+        fs::write(
+            &script,
+            r#"param([string]$label)
+if ($label -ne 'a b') { exit 11 }
+[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())
+exit 7
+"#,
+        )
+        .unwrap();
+        let command = format!(
+            r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{}" "a b""#,
+            script.display()
+        );
+        let mut output = Vec::new();
+        let exit = forward_managed(Some(&command), SAMPLE, &mut output).unwrap();
+        assert_eq!(exit, 7);
+        assert_eq!(output, SAMPLE);
+    }
+
+    #[test]
+    fn managed_without_previous() {
+        let mut output = Vec::new();
+        assert_eq!(forward_managed(None, SAMPLE, &mut output).unwrap(), 0);
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn legacy_forward() {
+        let mut output = Vec::new();
+        let cmd = OsString::from("powershell.exe");
+        let args = [
+            "-NoProfile",
+            "-Command",
+            "[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())",
+        ]
+        .map(OsString::from);
+        assert_eq!(forward(&cmd, &args, SAMPLE, &mut output).unwrap(), 0);
+        assert_eq!(output, SAMPLE);
     }
     #[test]
     fn preserve_statusline() {
