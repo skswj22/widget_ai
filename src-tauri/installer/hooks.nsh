@@ -1,0 +1,6 @@
+!macro NSIS_HOOK_PREINSTALL
+  ${If} $INSTDIR == "$LOCALAPPDATA\${PRODUCTNAME}"
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${PRODUCTNAME}"
+    SetOutPath "$INSTDIR"
+  ${EndIf}
+!macroend

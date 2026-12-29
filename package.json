@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:installer": "pwsh -NoProfile -File scripts/build-installer.ps1"
   },
   "dependencies": {
     "@tauri-apps/api": "^2"
