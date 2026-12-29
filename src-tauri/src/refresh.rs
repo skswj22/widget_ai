@@ -101,6 +101,8 @@ pub fn snapshot(state: State<'_, Shared>) -> Snapshot {
 }
 
 fn publish(app: &AppHandle, state: &RefreshState) {
+    app.state::<crate::windows::Mini>()
+        .update_mini(&state.snapshot);
     let _ = app.emit("usage-changed", &state.snapshot);
 }
 

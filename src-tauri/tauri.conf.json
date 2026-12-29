@@ -15,7 +15,7 @@
       "title": "AI 사용량",
       "width": 454,
       "height": 240,
-      "resizable": false
+      "skipTaskbar": true, "resizable": false
     }],
     "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost" }
   },
