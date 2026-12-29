@@ -200,7 +200,7 @@ fn text_pixel(pixel: u32, light: bool) -> u32 {
 fn draw(hwnd: HWND, width: i32, height: i32, data: Rows) {
     unsafe {
         let dpi = GetDpiForWindow(hwnd) as i32;
-        let rows = data.map(|d| row(d.map(|(tool, used)| (tool, used.map(f64::trunc)))));
+        let rows = data.map(row);
         // "Claude 100%" barely fits.
         let tight = rows.iter().any(|r| r.0 == "Claude" && r.1 == "100%");
         let left = if tight { 4 } else { 6 };
