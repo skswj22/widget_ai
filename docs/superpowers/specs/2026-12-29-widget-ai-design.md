@@ -39,7 +39,7 @@ Codex와 Claude 이름을 두 줄로 놓고 5H 사용률을 오른쪽에 맞춘�
 
 ### 도구별 상세
 
-카드를 누르면 같은 창에서 해당 도구의 상세 화면으로 전환한다. 뒤로 버튼 또는 Esc로 A안에 돌아간다. 상단에는 로고, 도구 이름, 확인된 플랜과 가린 이메일을 표시한다.
+카드를 누르면 같은 창에서 해당 도구의 상세 화면으로 전환한다. 뒤로 버튼 또는 Esc로 A안으로 돌아간다. 상단에는 로고, 도구 이름, 확인된 플랜과 가린 이메일을 표시한다.
 
 이메일은 @ 앞 세 글자만 남기고 뒤에 별표 세 개를 고정한다. 도메인은 유지한다. 예시는 `abc***@example.com`이다. @ 앞이 세 글자 이하라면 `***@example.com`으로 표시한다. 원문 이메일은 화면, 로그, 저장된 표시 데이터에 남기지 않는다.
 
@@ -59,7 +59,7 @@ agy 사용률은 (1 − remaining_fraction) × 100으로 계산한다. CLI 명�
 
 Claude는 [dr-jun/claude-statusline의 Windows 구현](https://github.com/dr-jun/claude-statusline/blob/main/scripts/awesome-statusline-windows.ps1)을 참고한다. 이 PC의 awesome-statusline.ps1에도 같은 필드 처리 코드가 있다. Claude Code의 [공식 상태줄 입력](https://code.claude.com/docs/en/statusline)의 rate_limits.five_hour와 seven_day에서 used_percentage와 resets_at을 제공할 수 있다. 이 PC의 Team 계정에서 첫 응답 후 두 필드가 모두 전달되는 것을 확인했다. [실증 결과](../../01-requirements.md#claude-team-한도-실증)를 참고한다. 제안하는 방식은 기존 상태줄에 전달되는 JSON을 받아 5H·1W 사용률과 초기화 시각, 수집 시각만 위젯에 전달하는 것이다. 기존 상태줄의 출력과 동작을 보존하고 전체 입력 JSON은 저장하지 않는다. 실행 중인 세션이 없으면 최근 확인 시각을 기준으로 값의 유효성을 판단한다. 세션 로그의 rate_limit_info만으로는 두 사용률을 확인하지 못했다. Orca 출력은 비교 자료로만 사용한다. 값이 없으면 미확인으로 표시한다.
 
-오늘과 어제의 기준은 PC 현지 자정이다. 토큰은 이 PC에 남은 기록의 합계이며 다른 기기나 삭제된 기록은 포함하지 않는다. 이전 기록과 현재 계정의 일치 여부는 확인되지 않았다. Claude는 입력, 캐시 생성, 캐시 읽기, 출력을 합산한다. Codex는 누적값을 중복 합산하지 않는다.
+오늘과 어제의 기준은 PC 현지 자정이다. 토큰은 이 PC에 남은 기록의 합계이며 다른 기기나 삭제된 기록은 포함하지 않는다. 이전 기록과 현재 계정의 일치 여부는 확인하지 않았다. Claude는 입력, 캐시 생성, 캐시 읽기, 출력을 합산한다. Codex는 누적값을 중복 합산하지 않는다.
 
 ## 구현 방식 비교와 제안
 

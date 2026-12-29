@@ -64,7 +64,7 @@
 
 - [ ] `round_trip_empty`에서 설정 파일이 없는 경우 연결 후 해제하면 추가한 항목이 사라지고, 기존 상태줄이 있는 경우 원래 항목 전체가 복원되는지 확인한다.
 - [ ] `preserve_other_edits`에서 연결 이후 다른 키를 수정한 뒤 해제해도 변경 내용이 유지되는지 확인한다. `manual_override`에서 사용자가 상태줄을 직접 바꿨으면 그 값을 보존하고 충돌로 보고한다.
-- [ ] `reject_corrupt_or_changed`에서 잘못된 JSON, 저장 실패, 읽은 직후 다른 프로세스가 바꾼 설정에 대해 기존 내용이 보존되는지 확인한다. `repeat_toggle`에서 같은 요청을 두 번 보내도 중복 연결과 백업 덮어쓰기가 없는지 확인한다.
+- [ ] `reject_corrupt_or_changed`에서 잘못된 JSON, 저장 실패, 읽은 직후 다른 프로세스가 바꾼 설정은 기존 내용이 보존되는지 확인한다. `repeat_toggle`에서 같은 요청을 두 번 보내도 중복 연결과 백업 덮어쓰기가 없는지 확인한다.
 - [ ] `cargo test --manifest-path src-tauri/Cargo.toml claude_link`에서 실패를 확인한다.
 - [ ] `LinkPaths::current() -> io::Result<LinkPaths>`는 `CLAUDE_CONFIG_DIR` 또는 `%USERPROFILE%\.claude` 아래의 `settings.json`만 선택한다. 보조 프로그램은 현재 실행 파일의 형제 경로로 찾고 연결 정보는 사용자 로컬 앱 데이터에 저장한다.
 - [ ] `set_enabled`는 원본이 있으면 같은 사용자 폴더에 고유한 이름으로 백업하고, 기존 상태줄 항목과 앱이 등록할 명령을 기록한다. 보조 프로그램이 없거나 기존 상태줄 형식을 지원하지 못하면 원본을 수정하지 않는다.
