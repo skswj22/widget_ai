@@ -127,9 +127,23 @@ impl Current {
         self.modes.tools.is_some() && self.modes != self.saved
     }
 }
-#[derive(Default)]
+/// Has no default on purpose: the windows ask for the modes before `start` runs.
 pub struct Shared(Mutex<Current>);
 impl Shared {
+    pub fn load() -> Self {
+        match location().zip(crate::claude::statusline::location()) {
+            Some((path, limits)) => Self::open(&path, &limits),
+            None => Self(Mutex::default()),
+        }
+    }
+    fn open(path: &Path, limits: &Path) -> Self {
+        let modes = load(path, limits);
+        Self(Mutex::new(Current {
+            saved: modes.clone(),
+            modes,
+            placed: None,
+        }))
+    }
     pub(super) fn modes(&self) -> Modes {
         self.0.lock().unwrap().modes.clone()
     }
@@ -151,16 +165,7 @@ struct Controls {
 }
 
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
-    let modes = location()
-        .zip(crate::claude::statusline::location())
-        .map(|(path, limits)| load(&path, &limits))
-        .unwrap_or_default();
-    {
-        let shared = app.state::<Shared>();
-        let mut current = shared.0.lock().unwrap();
-        current.modes = modes.clone();
-        current.saved = modes.clone();
-    }
+    let modes = app.state::<Shared>().modes();
     crate::usage::refresh::choose(app, modes.tools.clone().unwrap_or_default());
     let desktop = CheckMenuItem::with_id(
         app,
@@ -587,6 +592,17 @@ mod tests {
         assert_eq!(load(&path, &limits).tools, None);
         fs::write(&limits, "{}").unwrap();
         assert_eq!(load(&path, &limits).tools, all);
+    }
+    // The windows load their page before `start` runs, so an empty state would ask again.
+    #[test]
+    fn shared_starts_with_saved_modes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, limits) = (dir.path().join("modes.json"), dir.path().join("limits"));
+        fs::write(&path, r#"{"desktop":false,"tools":["agy"]}"#).unwrap();
+        let shared = Shared::open(&path, &limits);
+        assert_eq!(shared.modes().tools, Some(vec![Tool::Agy]));
+        assert!(!shared.modes().desktop);
+        assert!(!shared.0.lock().unwrap().needs_save());
     }
     #[test]
     fn first_run_is_not_saved() {

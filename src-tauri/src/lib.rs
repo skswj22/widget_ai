@@ -2,7 +2,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(usage::refresh::Shared::default())
         .manage(ui::Mini::default())
-        .manage(ui::modes::Shared::default())
+        .manage(ui::modes::Shared::load())
         .invoke_handler(tauri::generate_handler![
             usage::refresh::snapshot,
             ui::modes::close_popup,
