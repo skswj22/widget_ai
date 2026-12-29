@@ -186,6 +186,14 @@ test.describe('app window', () => {
     await expect(page.locator('.tool')).toHaveCount(0)
   })
 
+  // The desktop widget can be off, still asking, while the popup is used to choose.
+  test('chosen_elsewhere_closes_settings', async ({ page }) => {
+    await open(page, 'widget', true)
+    await page.evaluate(() => window.emit('tools-chosen'))
+    await expect(page.locator('.card')).toHaveCount(3)
+    await expect(page.locator('.tool')).toHaveCount(0)
+  })
+
   test('settings_survive_updates', async ({ page }) => {
     await open(page, 'widget')
     await page.getByRole('button', { name: 'Codex 상세 보기' }).click()

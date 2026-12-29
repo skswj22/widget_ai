@@ -81,6 +81,7 @@ async function start() {
     else if (popup) invoke('close_popup').catch(console.error)
   })
   await listen('popup-closed', () => { if (popup) closeSettings() })
+  await listen('tools-chosen', () => { if (picker) closeSettings() })
   // The plain `listen` would also hear requests meant for the other window.
   await getCurrentWindow().listen('open-settings', async () => openSettings(await invoke('picker')))
   await listen('usage-changed', event => update(event.payload))

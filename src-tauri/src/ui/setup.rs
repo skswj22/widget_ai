@@ -1,7 +1,7 @@
 use super::modes::{self, Shared, clean};
 use crate::usage::{model::Tool, providers, refresh};
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 #[derive(Serialize)]
 pub struct Choice {
@@ -61,6 +61,8 @@ pub fn choose_tools(app: AppHandle, tools: Vec<Tool>) {
     if let Some(tools) = clean(tools) {
         refresh::choose(&app, tools.clone());
         modes::change(&app, |m| m.tools = Some(tools));
+        // The other window may still show the settings with the old choice.
+        let _ = app.emit("tools-chosen", ());
     }
 }
 
