@@ -38,7 +38,7 @@ function bar(limit) {
 }
 
 function percentage(limit) {
-  return element('b', limit ? Number(limit.used.toFixed(1)) + '%' : '—')
+  return element('b', limit ? Math.round(limit.used) + '%' : '—')
 }
 
 function summary(reading, now, select) {

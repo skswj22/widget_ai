@@ -46,7 +46,7 @@ impl Mini {
 
 // Never empty: DrawTextW reads the pointer even at length 0, and an empty Vec has no valid one.
 fn percent(used: Option<f64>) -> String {
-    used.map_or_else(|| "—".into(), |v| format!("{}%", (v * 10.0).round() / 10.0))
+    used.map_or_else(|| "—".into(), |v| format!("{}%", v.round()))
 }
 
 struct WindowState {
@@ -400,5 +400,9 @@ mod tests {
             readings: vec![codex, Reading::empty(Tool::Claude)],
         });
         assert_eq!(shown(&mini), ["0%", "—"]);
+        assert_eq!(
+            [3.6, 0.4, 94.5].map(|v| percent(Some(v))),
+            ["4%", "0%", "95%"]
+        );
     }
 }
