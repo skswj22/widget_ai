@@ -7,7 +7,7 @@ const snapshot = {
   readings: [
     { tool: 'codex', email: 'abc***@example.com', plan: 'Plus', five: limit(34), week: limit(18), tokens: { today: 13625566, yesterday: 65885577 } },
     { tool: 'claude', email: 'def***@example.com', plan: 'Team', five: limit(0), week: null, tokens: { today: 97029, yesterday: 57056330 } },
-    { tool: 'agy', email: 'ghi***@example.com', five: limit(3.6), week: limit(0.4) }
+    { tool: 'agy', email: 'ghi***@example.com', five: limit(99.6), week: limit(0.4) }
   ]
 }
 
@@ -35,10 +35,17 @@ test('summary_matches_a', async ({ page }) => {
   await expect(cards.first().locator('i').first()).toHaveCSS('--v', '34%')
   await expect(cards.nth(1)).toContainText('0%')
   await expect(cards.nth(1)).toContainText('—')
-  await expect(cards.nth(2).locator('b')).toHaveText(['4%', '0%'])
+  await expect(cards.nth(2).locator('b')).toHaveText(['100%', '0%'])
   for (const width of [454, 360]) {
     await page.setViewportSize({ width, height: 480 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    // The number next to a bar must not change where the bar starts or ends.
+    const bars = await cards.evaluateAll(all => all.map(card => [...card.querySelectorAll('i')].map(bar => {
+      const { left, right } = bar.getBoundingClientRect()
+      return [left, right]
+    })))
+    expect(bars[1]).toEqual(bars[0])
+    expect(bars[2]).toEqual(bars[0])
   }
 })
 
