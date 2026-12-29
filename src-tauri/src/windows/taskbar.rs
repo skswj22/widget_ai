@@ -1,4 +1,4 @@
-use super::placement::{Placement, Rect, available_gap, is_fullscreen, place_mini};
+use super::placement::{Placement, Rect, is_fullscreen, place_mini};
 use crate::refresh::Snapshot;
 use std::{
     cell::RefCell,
@@ -13,8 +13,8 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::*,
-        System::{Com::*, LibraryLoader::GetModuleHandleW, Registry::*},
-        UI::{Accessibility::*, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+        System::{LibraryLoader::GetModuleHandleW, Registry::*},
+        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
     },
     core::{Result, w},
 };
@@ -52,7 +52,6 @@ fn percent(used: Option<f64>) -> String {
 struct WindowState {
     app: AppHandle,
     mini: Mini,
-    automation: IUIAutomation,
     placement: Placement,
     restart: u32,
 }
@@ -70,8 +69,7 @@ fn rect(r: RECT) -> Rect {
     }
 }
 
-fn locate(automation: &IUIAutomation) -> Option<(Rect, Rect)> {
-    // UI Automation supplies physical control bounds, including the notification area.
+fn locate() -> Option<(Rect, Rect)> {
     unsafe {
         let tray = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
         if !IsWindowVisible(tray).as_bool() {
@@ -100,49 +98,23 @@ fn locate(automation: &IUIAutomation) -> Option<(Rect, Rect)> {
         {
             return None;
         }
-        let parent = automation.ElementFromHandle(tray).ok()?;
-        let items = parent
-            .FindAll(
-                TreeScope_Descendants,
-                &automation.CreateTrueCondition().ok()?,
-            )
-            .ok()?;
-        let mut controls = Vec::new();
-        let mut buttons = 0;
-        for i in 0..items.Length().ok()? {
-            let item = items.GetElement(i).ok()?;
-            let kind = item.CurrentControlType().ok()?;
-            if kind == UIA_ButtonControlTypeId {
-                buttons += 1
-            }
-            if kind == UIA_PaneControlTypeId && item.CurrentClassName().ok()? != "TrayNotifyWnd" {
-                continue;
-            }
-            let bounds = rect(item.CurrentBoundingRectangle().ok()?);
-            if bounds.width() > 0 && bounds.height() > 0 {
-                controls.push(bounds)
-            }
-        }
-        if buttons < 2 {
-            return None;
-        }
-        let dpi = GetDpiForWindow(tray);
-        let available = available_gap(bar, &controls, dpi)?;
-        let mini = place_mini(bar, rect(info.rcMonitor), available, dpi)?;
+        let notify = FindWindowExW(Some(tray), None, w!("TrayNotifyWnd"), None).ok()?;
+        let mut edge = RECT::default();
+        GetWindowRect(notify, &mut edge).ok()?;
+        let mini = place_mini(bar, rect(info.rcMonitor), edge.left, GetDpiForWindow(tray))?;
         Some((mini, rect(info.rcWork)))
     }
 }
 
 fn reposition(hwnd: HWND, reset: bool) {
-    // UI Automation can pump Windows messages. Release the thread-local borrow before calling COM.
-    let Some((visible, automation)) = STATE.with_borrow(|state| {
+    let Some(visible) = STATE.with_borrow(|state| {
         state
             .as_ref()
-            .map(|s| (s.mini.visible.load(Ordering::Relaxed), s.automation.clone()))
+            .map(|s| s.mini.visible.load(Ordering::Relaxed))
     }) else {
         return;
     };
-    let next = if visible { locate(&automation) } else { None };
+    let next = if visible { locate() } else { None };
     let Some((next, changed, values)) = STATE.with_borrow_mut(|state| {
         let state = state.as_mut()?;
         *state.mini.bounds.lock().unwrap() = next;
@@ -214,14 +186,12 @@ fn text_pixel(pixel: u32, light: bool) -> u32 {
 fn draw(hwnd: HWND, width: i32, height: i32, mut values: [Option<f64>; 2]) {
     unsafe {
         let dpi = GetDpiForWindow(hwnd) as i32;
-        let compact = width < dpi * 80 / 96;
-        // The compact width has no room for decimals, and "Claude 100%" barely fits.
-        let (font_size, bar, left, right) = if compact {
-            values = values.map(|v| v.map(f64::trunc));
-            let full = values[1].is_some_and(|v| v >= 100.);
-            (12, 2, if full { 4 } else { 6 }, 0)
+        // The width has no room for decimals, and "Claude 100%" barely fits.
+        values = values.map(|v| v.map(f64::trunc));
+        let left = if values[1].is_some_and(|v| v >= 100.) {
+            4
         } else {
-            (14, 3, 11, 3)
+            6
         };
         let scale = |n: i32| (n * dpi + 48) / 96;
         let info = BITMAPINFO {
@@ -242,7 +212,7 @@ fn draw(hwnd: HWND, width: i32, height: i32, mut values: [Option<f64>; 2]) {
         let dc = CreateCompatibleDC(None);
         let old_bitmap = SelectObject(dc, bitmap.into());
         let font = CreateFontW(
-            -scale(font_size),
+            -scale(12),
             0,
             0,
             0,
@@ -267,7 +237,7 @@ fn draw(hwnd: HWND, width: i32, height: i32, mut values: [Option<f64>; 2]) {
             let mut row = RECT {
                 left: scale(left),
                 top: index * height / 2,
-                right: width - scale(right),
+                right: width,
                 bottom: (index + 1) * height / 2,
             };
             let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP;
@@ -292,7 +262,7 @@ fn draw(hwnd: HWND, width: i32, height: i32, mut values: [Option<f64>; 2]) {
         let inset = scale(2);
         for (i, pixel) in pixels.iter_mut().enumerate() {
             let (x, y) = (i as i32 % width, i as i32 / width);
-            *pixel = if x < scale(bar) && y >= inset && y < height - inset {
+            *pixel = if x < scale(2) && y >= inset && y < height - inset {
                 ACCENT
             } else {
                 text_pixel(*pixel, light)
@@ -352,21 +322,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
 pub fn start(app: AppHandle) {
     let mini = app.state::<Mini>().inner().clone();
     std::thread::spawn(move || {
-        // The COM interface and native window are owned by this message-loop thread.
-        unsafe {
-            if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
-                return;
-            }
-            let _ = run(app, mini);
-            STATE.set(None);
-            CoUninitialize();
-        }
+        // The native window is owned by this message-loop thread.
+        let _ = run(app, mini);
+        STATE.set(None);
     });
 }
 
 fn run(app: AppHandle, mini: Mini) -> Result<()> {
     unsafe {
-        let automation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
         let instance = GetModuleHandleW(None)?.into();
         let class = w!("WidgetAiMini");
         let wc = WNDCLASSW {
@@ -394,7 +357,6 @@ fn run(app: AppHandle, mini: Mini) -> Result<()> {
         STATE.set(Some(WindowState {
             app,
             mini,
-            automation,
             placement: Placement::default(),
             restart: RegisterWindowMessageW(w!("TaskbarCreated")),
         }));
