@@ -72,6 +72,8 @@ Claude 직접 조회는 모델 호출과 토큰이 모두 0이었다. 앱을 켜
 
 2026-12-29 Windows x64 NSIS 패키지를 풀어 위젯과 보조 프로그램이 각각 하나씩 들어 있는지 확인했다. 두 실행 파일의 SHA-256은 Tauri의 NSIS 표시를 반영한 빌드 결과와 일치했다.
 
-`tests/installer.ps1 -Mode Staged`로 임시 설정에서 기존 상태줄 출력과 복원, 수동 연동 해제, 읽기 전용 설정에서 복원 실패 후 재시도를 확인했다. 생성된 NSIS 스크립트에서 복원 단계가 파일 삭제보다 앞서고 `/UPDATE`가 제거 단계를 건너뛰는 것을 확인했다.
+`tests/installer.ps1 -Mode Staged`로 임시 설정에서 기존 상태줄 출력과 복원, 수동 연동 해제, 읽기 전용 설정에서 복원 실패 후 재시도를 확인했다. 상위 버전을 설치할 때의 "먼저 제거" 경로를 흉내 내 해제 후 다시 연결되는 것도 확인했다. 생성된 NSIS 스크립트에서 복원 단계가 파일 삭제보다 앞서고 `/UPDATE`가 제거 단계를 건너뛰는 것을 확인했다.
+
+`tests/installer.ps1 -Mode Hooks`는 실제 설치 훅을 넣은 모의 설치 파일을 임시 폴더에서 실행한다. 업데이트, 먼저 제거 후 설치, 복원 실패, 일반 제거, 기본 경로를 확인했다. `cargo test`의 `claude_shells`는 빌드한 보조 프로그램을 Git Bash, Windows PowerShell, PowerShell 7에서 실행해 원래 명령과 출력, 종료 코드가 같은지 비교한다.
 
 별도 Windows 계정에서 실제 설치 경로, 메뉴 조작, 콘솔 창 노출, 업데이트와 제거는 미검증이다. 빈 테스트 계정에서 `WIDGET_AI_TEST_PROFILE=isolated`로 설정한 뒤 `tests/installer.ps1 -Mode Uninstall`을 실행하면 설치부터 제거까지 검사할 수 있다.

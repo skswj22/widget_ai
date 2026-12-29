@@ -1,0 +1,75 @@
+; Stand-in for the installer Tauri generates: same order of hooks, no registry or shortcuts.
+Unicode true
+RequestExecutionLevel user
+!include MUI2.nsh
+!include FileFunc.nsh
+!include LogicLib.nsh
+!define PRODUCTNAME "widget_ai"
+!define MAINBINARYNAME "app"
+Name "widget hook test"
+
+!ifdef STUB
+  ; Stands in for widget_ai.exe: records how it was called, fails when asked to.
+  OutFile "${OUT}\app.exe"
+  SilentInstall silent
+  Section
+    ${GetParameters} $0
+    FileOpen $1 "${OUT}\calls.log" a
+    FileSeek $1 0 END
+    FileWrite $1 "$0$\r$\n"
+    FileClose $1
+    ${If} ${FileExists} "${OUT}\fail"
+      SetErrorLevel 1
+    ${EndIf}
+  SectionEnd
+!else
+  !macro CheckIfAppIsRunning path name
+  !macroend
+  !include "${HOOKS}"
+  Var UpdateMode
+  OutFile "${OUT}\setup.exe"
+  InstallDir "$LOCALAPPDATA\widget_ai"
+  !insertmacro MUI_PAGE_DIRECTORY
+  !insertmacro MUI_PAGE_INSTFILES
+  !insertmacro MUI_UNPAGE_INSTFILES
+  !insertmacro MUI_LANGUAGE "English"
+
+  Function .onInit
+    ${GetParameters} $0
+    ${GetOptions} $0 "/DEFAULTDIR" $1
+    ${IfNot} ${Errors}
+      ; The page version of the same check, without creating the folder.
+      Call WidgetDefaultDirectory
+      FileOpen $1 "${OUT}\default.txt" w
+      FileWrite $1 $INSTDIR
+      FileClose $1
+      Abort
+    ${EndIf}
+  FunctionEnd
+
+  Section Install
+    SetOutPath $INSTDIR
+    !insertmacro NSIS_HOOK_PREINSTALL
+    File "${OUT}\app.exe"
+    FileOpen $0 "$INSTDIR\helper.txt" w
+    FileClose $0
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+    !insertmacro NSIS_HOOK_POSTINSTALL
+  SectionEnd
+
+  Function un.onInit
+    ${GetParameters} $0
+    ${GetOptions} $0 "/UPDATE" $UpdateMode
+    ${IfNot} ${Errors}
+      StrCpy $UpdateMode 1
+    ${EndIf}
+  FunctionEnd
+
+  Section Uninstall
+    !insertmacro NSIS_HOOK_PREUNINSTALL
+    Delete "$INSTDIR\app.exe"
+    Delete "$INSTDIR\helper.txt"
+    Delete "$INSTDIR\uninstall.exe"
+    RMDir "$INSTDIR"
+  SectionEnd
+!endif

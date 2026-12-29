@@ -19,12 +19,14 @@ Claude   76%
 
 ## 설치와 실행
 
-Windows x64용 `widget_ai_0.1.0_x64-setup.exe`를 실행합니다. 위젯과 Claude 상태줄 보조 프로그램이 함께 설치됩니다. 기본 위치는 `%LOCALAPPDATA%\Programs\widget_ai`입니다. 기존 사용자는 위젯을 종료하고 같은 폴더에 설치하세요.
+Windows x64용 `widget_ai_0.1.0_x64-setup.exe`를 실행합니다. 위젯과 Claude 상태줄 보조 프로그램이 함께 설치됩니다. 기본 위치는 `%LOCALAPPDATA%\Programs\widget_ai`입니다. 기존 사용자는 위젯을 종료하고 같은 폴더에 설치하세요. 설치 화면에서 이전 버전을 먼저 제거하도록 골라도 Claude 연동은 유지됩니다.
+
 Windows 11에서 사용하며, 표시할 도구의 CLI(`codex`, `claude`, `agy`)가 설치되고 로그인되어 있어야 합니다. PC를 켤 때 자동으로 실행하려면 `Win+R`에서 `shell:startup`을 열고 `widget_ai.exe`의 바로가기를 넣습니다.
 
 ### Claude Code 상태줄 연결(선택)
 
 위젯을 우클릭하고 **Claude 실시간 연동**을 선택하세요. 기존 상태줄을 유지하면서 Claude Code 응답 후 1~2초 안에 사용률을 반영합니다. 다시 선택하면 원래 상태줄로 돌아가고 2분마다 사용률을 조회합니다. [연동과 제거 방법](docs/claude-statusline.md)
+
 ## 사용법
 
 | 하고 싶은 일 | 방법 |

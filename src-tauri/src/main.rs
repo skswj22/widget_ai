@@ -1,16 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--prepare-uninstall")) {
-        use widget_ai_lib::claude_link::{LinkPaths, prepare_uninstall};
-        if LinkPaths::current()
-            .and_then(|paths| prepare_uninstall(&paths))
-            .is_err()
-        {
-            std::process::exit(1);
+    // The installer and uninstaller call these instead of opening the widget.
+    use widget_ai_lib::claude_link::{LinkPaths, finish_install, prepare_uninstall};
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let done = match args.first().and_then(|arg| arg.to_str()) {
+        Some("--prepare-uninstall") => {
+            let reinstalling = args.get(1).is_some_and(|arg| arg == "--reinstalling");
+            LinkPaths::current().and_then(|paths| prepare_uninstall(&paths, reinstalling))
         }
-        return;
-    }
-
-    widget_ai_lib::run()
+        Some("--finish-install") => LinkPaths::current().and_then(|paths| finish_install(&paths)),
+        _ => return widget_ai_lib::run(),
+    };
+    std::process::exit(done.is_err().into())
 }

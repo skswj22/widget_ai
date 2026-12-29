@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Package','Staged','Install','Uninstall')]
+    [ValidateSet('Hooks','Package','Staged','Install','Uninstall')]
     [string]$Mode = 'Package',
     [string]$Installer,
     [string]$SevenZip
@@ -12,6 +12,52 @@ $target = (cargo metadata --manifest-path $manifest --no-deps --format-version 1
 if ($LASTEXITCODE -ne 0) { throw 'Cargo 대상 폴더를 확인할 수 없습니다.' }
 $release = Join-Path $target 'release'
 $files = @('widget_ai.exe', 'widget-statusline.exe')
+if ($Mode -eq 'Hooks') {
+    # Runs the real hooks in a stand-in installer. It only touches a temporary folder.
+    $nsis = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'tauri') -Filter 'NSIS*' -Directory |
+        ForEach-Object { Join-Path $_.FullName 'makensis.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (!$nsis) { throw '먼저 npm run build:installer로 NSIS를 준비하세요.' }
+    $dir = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('widget-hooks-' + [guid]::NewGuid()))).FullName
+    try {
+        $nsi = Join-Path $PSScriptRoot 'hooks.nsi'
+        $hooks = Join-Path $project 'src-tauri/installer/hooks.nsh'
+        & $nsis /V1 /INPUTCHARSET UTF8 "/DHOOKS=$hooks" "/DOUT=$dir" '/DSTUB' $nsi
+        if ($LASTEXITCODE -ne 0) { throw '모의 앱 컴파일 실패' }
+        & $nsis /V1 /INPUTCHARSET UTF8 "/DHOOKS=$hooks" "/DOUT=$dir" $nsi
+        if ($LASTEXITCODE -ne 0) { throw '설치 훅 컴파일 실패' }
+        $log = Join-Path $dir 'calls.log'
+        $app = Join-Path $dir 'app'
+        function Invoke-Step([string]$name, [string]$exe, [string]$flags, [int]$code, [string]$calls, [bool]$kept) {
+            Remove-Item $log -ErrorAction SilentlyContinue
+            $proc = Start-Process $exe -ArgumentList $flags -Wait -PassThru
+            $actual = (Get-Content $log -ErrorAction SilentlyContinue) -join '|'
+            if ($proc.ExitCode -ne $code -or $actual -ne $calls -or (Test-Path "$app/helper.txt") -ne $kept) {
+                throw "$name 실패: 종료 코드 $($proc.ExitCode), 호출 '$actual', 보조 파일 $(Test-Path "$app/helper.txt")"
+            }
+            Write-Output "${name}: 통과"
+        }
+        $setup = Join-Path $dir 'setup.exe'
+        $remove = Join-Path $app 'uninstall.exe'
+        Invoke-Step 'install_finishes_link' $setup "/S /D=$app" 0 '--finish-install' $true
+        Invoke-Step 'update_keeps_link' $remove "/S /UPDATE _?=$app" 0 '' $false
+        Invoke-Step 'install_again' $setup "/S /D=$app" 0 '--finish-install' $true
+        Invoke-Step 'replace_marks_link' $remove "/S _?=$app" 0 '--prepare-uninstall --reinstalling' $false
+        Invoke-Step 'install_after_replace' $setup "/S /D=$app" 0 '--finish-install' $true
+        Set-Content "$dir/fail" ''
+        Invoke-Step 'failed_restore_stops_replace' $remove "/S _?=$app" 1 '--prepare-uninstall --reinstalling' $true
+        Remove-Item "$dir/fail"
+        # The temporary copy keeps running after the first process ends.
+        Remove-Item $log
+        Start-Process $remove -ArgumentList '/S' -Wait
+        for ($i = 0; $i -lt 100 -and (Test-Path "$app/helper.txt"); $i++) { Start-Sleep -Milliseconds 100 }
+        if ((Test-Path "$app/helper.txt") -or (Get-Content $log) -ne '--prepare-uninstall') { throw 'plain_uninstall 실패' }
+        Write-Output 'plain_uninstall: 통과'
+        Start-Process $setup -ArgumentList '/S /DEFAULTDIR' -Wait
+        if ((Get-Content "$dir/default.txt") -ne (Join-Path $env:LOCALAPPDATA 'Programs\widget_ai')) { throw 'default_directory 실패' }
+        Write-Output 'default_directory: 통과'
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+    return
+}
 if (!$Installer) {
     $packages = @(Get-ChildItem (Join-Path $release 'bundle/nsis') -Filter '*-setup.exe' -File -ErrorAction SilentlyContinue)
     if ($packages.Count -ne 1) { throw 'package_has_helper: 설치 파일이 하나여야 합니다.' }
@@ -76,18 +122,30 @@ if ($Mode -in 'Package','Staged') {
             $settings = Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json'
             $helper = Join-Path $dir.FullName 'widget-statusline.exe'
             $meta = New-Item -Type Directory (Join-Path $env:LOCALAPPDATA 'widget_ai')
-            $registered = @{type='command';command='"' + $helper + '" --managed'}
+            $registered = @{type='command';command=$helper.Replace('\','/') + ' --managed $BASH$PSHOME; exit $LASTEXITCODE'}
             $original = @{type='command';command='echo widget-test'}
             @{statusLine=$registered} | ConvertTo-Json | Set-Content $settings
             @{settings=$settings;registered=$registered;original=$original} |
                 ConvertTo-Json | Set-Content (Join-Path $meta.FullName 'claude-link.json')
-            $result = '{}' | & $helper --managed
+            $result = '{}' | powershell.exe -NoProfile -Command $registered.command
             if ($LASTEXITCODE -ne 0 -or $result -ne 'widget-test') { throw '기존 상태줄 출력 실패' }
             $proc = Start-Process (Join-Path $dir.FullName 'widget_ai.exe') -ArgumentList '--prepare-uninstall' -Wait -PassThru
             if ($proc.ExitCode -ne 0 -or (Get-Content $settings -Raw | ConvertFrom-Json).statusLine.command -ne $original.command) {
                 throw '관리 중인 상태줄 복원 실패'
             }
             Write-Output 'managed_statusline: 통과'
+            @{statusLine=$registered} | ConvertTo-Json | Set-Content $settings
+            @{settings=$settings;registered=$registered;original=$original} |
+                ConvertTo-Json | Set-Content (Join-Path $meta.FullName 'claude-link.json')
+            $app = Join-Path $dir.FullName 'widget_ai.exe'
+            foreach ($step in @('--prepare-uninstall --reinstalling', $original.command), @('--finish-install', $registered.command)) {
+                $proc = Start-Process $app -ArgumentList $step[0] -Wait -PassThru
+                if ($proc.ExitCode -ne 0 -or (Get-Content $settings -Raw | ConvertFrom-Json).statusLine.command -ne $step[1]) {
+                    throw "replace_keeps_link: $($step[0]) 실패"
+                }
+            }
+            Write-Output 'replace_keeps_link: 통과'
+            Remove-Item (Join-Path $meta.FullName 'claude-link.json')
             Test-Restore $dir.FullName (Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json')
         }
         Write-Output 'package_has_helper: 두 실행 파일 모두 빌드 결과와 일치합니다.'

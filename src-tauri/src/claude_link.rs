@@ -71,6 +71,11 @@ impl LinkPaths {
                 )
             })
     }
+
+    /// Left by an uninstall that an installer started, so that installer can link again.
+    fn relink_marker(&self) -> PathBuf {
+        self.metadata.with_extension("relink")
+    }
 }
 
 /// The 8.3 name, which has no spaces.
@@ -366,18 +371,39 @@ pub fn set_enabled(paths: &LinkPaths, enabled: bool) -> io::Result<LinkState> {
     inspect(paths)
 }
 
-pub fn prepare_uninstall(paths: &LinkPaths) -> io::Result<()> {
+/// `reinstalling` is an uninstall that an installer runs before copying its own files.
+pub fn prepare_uninstall(paths: &LinkPaths, reinstalling: bool) -> io::Result<()> {
     let raw = read_optional(&paths.settings)?.unwrap_or_default();
     if !mentions_helper(&String::from_utf8_lossy(&raw)) {
         // Nothing here runs the helper, even if the file is damaged.
         let _ = fs::remove_file(&paths.metadata);
         return Ok(());
     }
+    let linked = inspect(paths)? != LinkState::Off;
     if set_enabled(paths, false)? != LinkState::Off {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Claude 상태줄 연결을 확인해 주세요",
         ));
+    }
+    if reinstalling && linked {
+        fs::write(paths.relink_marker(), b"")?;
+    }
+    Ok(())
+}
+
+/// Links again after an update that uninstalled the previous version first.
+pub fn finish_install(paths: &LinkPaths) -> io::Result<()> {
+    let marker = paths.relink_marker();
+    let Ok(written) = fs::metadata(&marker).and_then(|m| m.modified()) else {
+        return Ok(());
+    };
+    fs::remove_file(&marker)?;
+    // An installer cancelled long ago must not switch the link on in a later install.
+    if written.elapsed().is_ok_and(|age| age.as_secs() < 3600)
+        && set_enabled(paths, true)? != LinkState::Managed
+    {
+        return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(())
 }
@@ -421,9 +447,9 @@ mod tests {
         let mut edited = read(&paths);
         edited["theme"] = json!("dark");
         fs::write(&paths.settings, edited.to_string()).unwrap();
-        prepare_uninstall(&paths).unwrap();
+        prepare_uninstall(&paths, false).unwrap();
         assert_eq!(read(&paths), json!({"statusLine":original,"theme":"dark"}));
-        prepare_uninstall(&paths).unwrap();
+        prepare_uninstall(&paths, false).unwrap();
     }
 
     #[test]
@@ -434,12 +460,12 @@ mod tests {
         let mut access = fs::metadata(&paths.settings).unwrap().permissions();
         access.set_readonly(true);
         fs::set_permissions(&paths.settings, access.clone()).unwrap();
-        assert!(prepare_uninstall(&paths).is_err());
+        assert!(prepare_uninstall(&paths, false).is_err());
         assert_eq!(fs::read(&paths.settings).unwrap(), linked);
         #[allow(clippy::permissions_set_readonly_false)]
         access.set_readonly(false);
         fs::set_permissions(&paths.settings, access).unwrap();
-        prepare_uninstall(&paths).unwrap();
+        prepare_uninstall(&paths, false).unwrap();
         assert!(read(&paths).get("statusLine").is_none());
     }
 
@@ -453,7 +479,7 @@ mod tests {
         edited["statusLine"]["padding"] = json!(3);
         fs::write(&paths.settings, edited.to_string()).unwrap();
         assert_eq!(inspect(&paths).unwrap(), LinkState::Managed);
-        prepare_uninstall(&paths).unwrap();
+        prepare_uninstall(&paths, false).unwrap();
         assert_eq!(
             read(&paths)["statusLine"],
             json!({"type":"command","command":"echo a","padding":3})
@@ -464,9 +490,9 @@ mod tests {
     fn unrelated_settings_do_not_block() {
         let (_dir, paths) = sample();
         fs::write(&paths.settings, b"{bad").unwrap();
-        prepare_uninstall(&paths).unwrap();
+        prepare_uninstall(&paths, false).unwrap();
         fs::write(&paths.settings, b"{bad widget-statusline.exe").unwrap();
-        assert!(prepare_uninstall(&paths).is_err());
+        assert!(prepare_uninstall(&paths, false).is_err());
         assert!(paths.helper.exists());
     }
 
@@ -553,6 +579,35 @@ mod tests {
     }
 
     #[test]
+    fn reinstall_links_again() {
+        let (_dir, paths) = sample();
+        let original = json!({"statusLine":{"type":"command","command":"echo a"}});
+        fs::write(&paths.settings, original.to_string()).unwrap();
+        // Never linked: nothing to bring back.
+        prepare_uninstall(&paths, true).unwrap();
+        finish_install(&paths).unwrap();
+        assert_eq!(read(&paths), original);
+
+        set_enabled(&paths, true).unwrap();
+        prepare_uninstall(&paths, true).unwrap();
+        assert_eq!(read(&paths), original);
+        finish_install(&paths).unwrap();
+        assert_eq!(inspect(&paths).unwrap(), LinkState::Managed);
+
+        prepare_uninstall(&paths, false).unwrap();
+        finish_install(&paths).unwrap();
+        assert_eq!(read(&paths), original);
+
+        fs::write(paths.relink_marker(), b"").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        let marker = OpenOptions::new().write(true).open(paths.relink_marker());
+        marker.unwrap().set_modified(old).unwrap();
+        finish_install(&paths).unwrap();
+        assert_eq!(read(&paths), original);
+        assert!(!paths.relink_marker().exists());
+    }
+
+    #[test]
     fn wrapped_helper_keeps_working() {
         let (_dir, paths) = sample();
         let original = json!({"statusLine":{"type":"command","command":"echo a"}});
@@ -562,9 +617,19 @@ mod tests {
         let command = edited["statusLine"]["command"].as_str().unwrap();
         edited["statusLine"]["command"] = json!(format!("time {command}"));
         fs::write(&paths.settings, edited.to_string()).unwrap();
-        assert!(prepare_uninstall(&paths).is_err());
+        assert!(prepare_uninstall(&paths, false).is_err());
         assert_eq!(read(&paths), edited);
         assert_eq!(previous_command(&paths).unwrap().unwrap(), "echo a");
+    }
+
+    #[test]
+    fn unlinked_reinstall_stays_off() {
+        let (_dir, paths) = sample();
+        let settings = json!({"permissions":{"allow":["Bash(widget-statusline.exe)"]}});
+        fs::write(&paths.settings, settings.to_string()).unwrap();
+        prepare_uninstall(&paths, true).unwrap();
+        finish_install(&paths).unwrap();
+        assert_eq!(read(&paths), settings);
     }
 
     #[test]
@@ -632,7 +697,7 @@ mod tests {
         assert_eq!(read(&paths), manual);
         set_enabled(&paths, true).unwrap();
         fs::write(&paths.settings, manual.to_string()).unwrap();
-        prepare_uninstall(&paths).unwrap();
+        prepare_uninstall(&paths, false).unwrap();
         assert_eq!(read(&paths), manual);
         assert!(!paths.metadata.exists());
     }
