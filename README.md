@@ -37,7 +37,7 @@ Windows 11에서 사용하며, 표시할 도구의 CLI(`codex`, `claude`, `agy`)
 | --- | --- |
 | 가려진 위젯 꺼내기 | 작업표시줄 위젯을 누릅니다. 바탕화면 위젯을 꺼 두었다면 작업표시줄 위에 팝업이 열립니다. |
 | 팝업 닫기 | 작업표시줄 위젯을 다시 누르거나 바깥을 누릅니다. Esc 키로도 닫을 수 있습니다. |
-| 위젯 옮기기 | 카드를 잡고 끕니다. 위치는 저장됩니다. |
+| 위젯 옮기기 | 카드를 잡고 끕니다. 화면 가장자리에 가까워지면 조금 띄운 자리에 붙고, 안쪽으로 당기면 떨어집니다. 위치는 저장됩니다. |
 | 상세 화면 보기 | 카드를 누릅니다. 뒤로 버튼이나 Esc로 돌아옵니다. |
 | 도구와 순서 바꾸기 | 위젯이나 트레이 아이콘을 우클릭하고 **설정...** 을 선택합니다. 저장하지 않으려면 Esc를 누릅니다. |
 | 위젯 켜고 끄기, 종료 | 위젯이나 트레이 아이콘을 우클릭합니다. |
@@ -60,7 +60,7 @@ Windows 11에서 사용하며, 표시할 도구의 CLI(`codex`, `claude`, `agy`)
 
 이메일은 `abc***@example.com`처럼 앞 세 글자만 표시하며, 원문을 화면이나 파일에 남기지 않습니다. 위젯이 `%LOCALAPPDATA%\widget_ai`에 직접 저장하는 파일은 세 개입니다.
 
-- `modes.json`: 위젯 표시 여부와 위치, 고른 도구와 순서
+- `modes.json`: 위젯 표시 여부와 위치, 화면에 붙은 면, 고른 도구와 순서
 - `claude-limits.json`: Claude의 사용률, 초기화 시각, 받은 시각
 - `claude-link.json`: Claude 실시간 연동을 켤 때 저장하는 원래 상태줄 설정. 연동을 끄면 이 설정으로 되돌립니다.
 
@@ -109,7 +109,7 @@ npx playwright test
 ## 문서
 
 - [요구사항과 조회 실증](docs/01-requirements.md)
-- [설계](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [도구 고르기 설계](docs/superpowers/specs/2026-12-29-tool-picker-design.md)
+- [설계](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [도구 고르기 설계](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기 설계](docs/superpowers/specs/2026-12-29-edge-snap-design.md)
 - [구현 계획](docs/superpowers/plans/2026-12-29-widget-ai.md)
 - [Windows 실기 검증](docs/windows-verification.md)
 - [Claude Code 상태줄 연동](docs/claude-statusline.md)
