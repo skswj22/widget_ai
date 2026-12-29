@@ -2,7 +2,7 @@ use super::setup::{Place, settings_place};
 use crate::claude::link::{self, LinkPaths, LinkState};
 use crate::ui::{
     Mini,
-    placement::{Rect, Size, place_popup},
+    placement::{Area, Edges, Rect, Side, Size, edges, place, place_popup},
 };
 use crate::usage::model::Tool;
 use ::windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
@@ -14,14 +14,13 @@ use tauri::{
     tray::TrayIconBuilder,
 };
 
-const MARGIN: i32 = 16;
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Modes {
     pub desktop: bool,
     pub taskbar: bool,
     pub position: Option<(i32, i32)>,
+    pub edges: Edges,
     /// The chosen tools in display order. `None` until the first run is finished.
     pub tools: Option<Vec<Tool>>,
 }
@@ -31,6 +30,7 @@ impl Default for Modes {
             desktop: true,
             taskbar: true,
             position: None,
+            edges: (None, None),
             tools: None,
         }
     }
@@ -53,28 +53,36 @@ pub fn on_mini_click(desktop_visible: bool, popup_visible: bool, activated: bool
     }
 }
 
-/// Keeps the window inside the work area it overlaps most, or the first one if its monitor is gone.
-pub fn restore_position(
-    saved: Option<(i32, i32)>,
-    size: Size,
-    areas: &[Rect],
-) -> Option<(i32, i32)> {
-    let first = areas.first()?;
-    let (x, y) = saved.unwrap_or((
-        first.right - size.width - MARGIN,
-        first.bottom - size.height - MARGIN,
-    ));
-    let overlap = |a: &&Rect| {
+/// The area the window overlaps most, or the first one if its monitor is gone.
+fn nearest((x, y): (i32, i32), size: Size, areas: &[Area]) -> Option<Area> {
+    let overlap = |area: &&Area| {
+        let a = area.rect;
         let w = a.right.min(x + size.width) - a.left.max(x);
         let h = a.bottom.min(y + size.height) - a.top.max(y);
         i64::from(w.max(0)) * i64::from(h.max(0))
     };
     // max_by_key keeps the last of equal items, so reverse to prefer the first area.
-    let area = areas.iter().rev().max_by_key(overlap)?;
-    Some((
-        x.min(area.right - size.width).max(area.left),
-        y.min(area.bottom - size.height).max(area.top),
-    ))
+    areas.iter().rev().max_by_key(overlap).copied()
+}
+
+/// Keeps the window on its snapped sides, or at least on screen. New windows go to the lower right.
+pub fn restore_position(
+    saved: Option<(i32, i32)>,
+    edges: Edges,
+    size: Size,
+    areas: &[Area],
+) -> Option<(i32, i32)> {
+    let Some(at) = saved else {
+        let corner = (Some(Side::Far), Some(Side::Far));
+        let area = *areas.first()?;
+        return Some(place(
+            (area.rect.right, area.rect.bottom),
+            corner,
+            size,
+            area,
+        ));
+    };
+    Some(place(at, edges, size, nearest(at, size, areas)?))
 }
 
 fn location() -> Option<PathBuf> {
@@ -318,7 +326,7 @@ fn size(window: &WebviewWindow) -> Option<Size> {
 }
 
 /// Work areas of all monitors, the primary one first.
-fn work_areas(window: &WebviewWindow) -> Vec<Rect> {
+fn work_areas(window: &WebviewWindow) -> Vec<Area> {
     let mut monitors = window.available_monitors().unwrap_or_default();
     // The primary monitor always starts at the origin.
     monitors.sort_by_key(|m| (m.position().x, m.position().y) != (0, 0));
@@ -326,11 +334,14 @@ fn work_areas(window: &WebviewWindow) -> Vec<Rect> {
         .iter()
         .map(|m| {
             let area = m.work_area();
-            Rect {
-                left: area.position.x,
-                top: area.position.y,
-                right: area.position.x + area.size.width as i32,
-                bottom: area.position.y + area.size.height as i32,
+            Area {
+                rect: Rect {
+                    left: area.position.x,
+                    top: area.position.y,
+                    right: area.position.x + area.size.width as i32,
+                    bottom: area.position.y + area.size.height as i32,
+                },
+                gap: (16. * m.scale_factor()).round() as i32,
             }
         })
         .collect()
@@ -339,8 +350,9 @@ fn work_areas(window: &WebviewWindow) -> Vec<Rect> {
 fn place_desktop(widget: &WebviewWindow) {
     let shared = widget.state::<Shared>();
     let areas = work_areas(widget);
+    let modes = shared.modes();
     let Some(next) =
-        size(widget).and_then(|size| restore_position(shared.modes().position, size, &areas))
+        size(widget).and_then(|size| restore_position(modes.position, modes.edges, size, &areas))
     else {
         return;
     };
@@ -359,7 +371,7 @@ fn anchor_popup(popup: &WebviewWindow) {
             Some((r.left, r.top))
         }
         // The settings can open while the taskbar widget is off.
-        None => restore_position(None, size, &work_areas(popup)),
+        None => restore_position(None, (None, None), size, &work_areas(popup)),
     };
     if let Some((x, y)) = place {
         let _ = popup.set_position(PhysicalPosition::new(x, y));
@@ -465,11 +477,17 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             let Ok(now) = view.outer_position().map(|p| (p.x, p.y)) else {
                 return;
             };
+            // From where the window really is, so a drag cancelled with Esc is right too.
+            let snapped = size(&view).and_then(|size| {
+                let area = nearest(now, size, &work_areas(&view))?;
+                Some(edges(now, size, area))
+            });
             let shared = app.state::<Shared>();
             let mut current = shared.0.lock().unwrap();
             if current.placed != Some(now) {
                 current.placed = None;
                 current.modes.position = Some(now);
+                current.modes.edges = snapped.unwrap_or_default();
             }
         }
         // Details are taller than the summary. Keep both inside the screen.
@@ -506,17 +524,24 @@ mod tests {
         width: 454,
         height: 240,
     };
-    const MAIN: Rect = Rect {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1032,
+    const FREE: Edges = (None, None);
+    const MAIN: Area = Area {
+        rect: Rect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        },
+        gap: 16,
     };
-    const LEFT: Rect = Rect {
-        left: -1920,
-        top: 0,
-        right: 0,
-        bottom: 1080,
+    const LEFT: Area = Area {
+        rect: Rect {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        },
+        gap: 16,
     };
 
     #[test]
@@ -544,12 +569,42 @@ mod tests {
     fn restore_keeps_window_on_screen() {
         let both = [MAIN, LEFT];
         let saved = Some((-1000, 300));
-        assert_eq!(restore_position(saved, SIZE, &both), saved);
-        assert_eq!(restore_position(saved, SIZE, &[MAIN]), Some((0, 300)));
+        assert_eq!(restore_position(saved, FREE, SIZE, &both), saved);
+        assert_eq!(restore_position(saved, FREE, SIZE, &[MAIN]), Some((0, 300)));
         let low = Some((1800, 1000));
-        assert_eq!(restore_position(low, SIZE, &both), Some((1466, 792)));
-        assert_eq!(restore_position(None, SIZE, &both), Some((1450, 776)));
-        assert_eq!(restore_position(saved, SIZE, &[]), None);
+        assert_eq!(restore_position(low, FREE, SIZE, &both), Some((1466, 792)));
+        assert_eq!(restore_position(None, FREE, SIZE, &both), Some((1450, 776)));
+        assert_eq!(restore_position(saved, FREE, SIZE, &[]), None);
+    }
+    #[test]
+    fn restore_keeps_snapped_side() {
+        let area = |gap| Area {
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 1000,
+                bottom: 800,
+            },
+            gap,
+        };
+        let size = |height| Size { width: 200, height };
+        let corner = (Some(Side::Far), Some(Side::Far));
+        let place =
+            |saved, height, gap| restore_position(saved, corner, size(height), &[area(gap)]);
+        let saved = Some((784, 684));
+        assert_eq!(place(saved, 100, 16), saved);
+        assert_eq!(place(saved, 300, 16), Some((784, 484)));
+        assert_eq!(place(saved, 900, 16), Some((784, 0)));
+        assert_eq!(place(Some((5000, 5000)), 100, 16), saved);
+        assert_eq!(
+            restore_position(None, FREE, size(100), &[area(24)]),
+            Some((776, 676))
+        );
+        // No room for the space on both sides: still the lower right.
+        assert_eq!(
+            restore_position(None, FREE, size(780), &[area(16)]),
+            Some((784, 20))
+        );
     }
     #[test]
     fn modes_survive_restart() {
@@ -561,6 +616,7 @@ mod tests {
             desktop: false,
             taskbar: true,
             position: Some((-20, 40)),
+            edges: (Some(Side::Near), None),
             tools: Some(vec![Tool::Agy, Tool::Codex]),
         };
         save(&path, &modes).unwrap();
@@ -590,6 +646,9 @@ mod tests {
             tools(r#"{"tools":["claude","claude"]}"#),
             Some(vec![Tool::Claude])
         );
+        fs::write(&path, r#"{"position":[1782,1129],"tools":["codex"]}"#).unwrap();
+        let old = load(&path, &limits);
+        assert_eq!((old.position, old.edges), (Some((1782, 1129)), FREE));
         fs::remove_file(&path).unwrap();
         assert_eq!(load(&path, &limits).tools, None);
         fs::write(&limits, "{}").unwrap();

@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub left: i32,
@@ -24,6 +26,107 @@ impl Rect {
             && other.top >= self.top
             && other.bottom <= self.bottom
     }
+}
+
+/// Left and top are `Near`, right and bottom are `Far`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Near,
+    Far,
+}
+/// The sides a window is snapped to: horizontal, then vertical.
+pub type Edges = (Option<Side>, Option<Side>);
+
+/// Where windows may go on one monitor, and the space a snapped window keeps from its edge.
+#[derive(Clone, Copy, Debug)]
+pub struct Area {
+    pub rect: Rect,
+    pub gap: i32,
+}
+impl Area {
+    fn axes(self, size: Size) -> (Axis, Axis) {
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.rect;
+        (
+            Axis::new(left, right, size.width, self.gap),
+            Axis::new(top, bottom, size.height, self.gap),
+        )
+    }
+}
+
+/// The positions a window can take along one direction.
+struct Axis {
+    low: i32,
+    high: i32,
+    /// `None` when there is no room to keep the space on both sides.
+    snapped: Option<(i32, i32)>,
+    gap: i32,
+}
+impl Axis {
+    fn new(start: i32, end: i32, length: i32, gap: i32) -> Self {
+        let (low, high) = (start, end - length);
+        let snapped = (high - gap >= low + gap).then_some((low + gap, high - gap));
+        Self {
+            low,
+            high,
+            snapped,
+            gap,
+        }
+    }
+    fn clamp(&self, at: i32) -> i32 {
+        at.min(self.high).max(self.low)
+    }
+    /// Past an edge the distance is negative, so the window stays snapped instead of leaving.
+    fn snap(&self, at: i32) -> i32 {
+        let Some((first, last)) = self.snapped else {
+            return self.clamp(at);
+        };
+        let (near, far) = (at - first, last - at);
+        if far <= self.gap && far <= near {
+            last
+        } else if near <= self.gap {
+            first
+        } else {
+            at
+        }
+    }
+    fn side(&self, at: i32) -> Option<Side> {
+        let (first, last) = self.snapped?;
+        if at == last {
+            Some(Side::Far)
+        } else {
+            (at == first).then_some(Side::Near)
+        }
+    }
+    fn place(&self, at: i32, side: Option<Side>) -> i32 {
+        match (side, self.snapped) {
+            (Some(Side::Near), Some((first, _))) => first,
+            (Some(Side::Far), Some((_, last))) => last,
+            _ => self.clamp(at),
+        }
+    }
+}
+
+/// Where a window dragged to `free` goes.
+pub fn snap(free: (i32, i32), size: Size, area: Area) -> (i32, i32) {
+    let (x, y) = area.axes(size);
+    (x.snap(free.0), y.snap(free.1))
+}
+
+pub fn edges(at: (i32, i32), size: Size, area: Area) -> Edges {
+    let (x, y) = area.axes(size);
+    (x.side(at.0), y.side(at.1))
+}
+
+/// Puts a window back on its snapped sides, or just inside the area.
+pub fn place(at: (i32, i32), edges: Edges, size: Size, area: Area) -> (i32, i32) {
+    let (x, y) = area.axes(size);
+    (x.place(at.0, edges.0), y.place(at.1, edges.1))
 }
 
 /// Fixed beside the notification area, whose left edge is `tray`. A full taskbar leaves 58px there,
@@ -106,6 +209,50 @@ mod tests {
             );
             assert!(popup.right <= 0 && popup.bottom <= 1020);
         }
+    }
+    const SIZE: Size = Size {
+        width: 200,
+        height: 100,
+    };
+    fn area(width: i32) -> Area {
+        Area {
+            rect: rect(0, 0, width, 800),
+            gap: 16,
+        }
+    }
+    #[test]
+    fn snaps_to_every_edge() {
+        for (free, snapped) in [
+            ((32, 300), (16, 300)),
+            ((33, 300), (33, 300)),
+            ((768, 300), (784, 300)),
+            ((767, 300), (767, 300)),
+            ((400, 32), (400, 16)),
+            ((400, 668), (400, 684)),
+            ((30, 670), (16, 684)),
+        ] {
+            assert_eq!(snap(free, SIZE, area(1000)), snapped, "{free:?}");
+        }
+    }
+    #[test]
+    fn stays_inside_past_the_edge() {
+        assert_eq!(snap((-500, 300), SIZE, area(1000)), (16, 300));
+        assert_eq!(snap((2000, 2000), SIZE, area(1000)), (784, 684));
+    }
+    #[test]
+    fn tight_area() {
+        let x = |free, width| snap((free, 300), SIZE, area(width)).0;
+        assert_eq!([x(15, 240), x(20, 240), x(25, 240)], [16, 24, 24]);
+        assert_eq!([x(-5, 210), x(5, 210), x(30, 210)], [0, 5, 10]);
+        assert_eq!([x(-60, 150), x(40, 150)], [0, 0]);
+    }
+    #[test]
+    fn edges_come_from_position() {
+        let at = |x, y, width| edges((x, y), SIZE, area(width));
+        assert_eq!(at(784, 684, 1000), (Some(Side::Far), Some(Side::Far)));
+        assert_eq!(at(16, 300, 1000), (Some(Side::Near), None));
+        assert_eq!(at(783, 300, 1000), (None, None));
+        assert_eq!(at(16, 300, 210), (None, None));
     }
     #[test]
     fn hidden_taskbar() {
