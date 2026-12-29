@@ -61,18 +61,13 @@ pub fn place_mini(bar: Rect, monitor: Rect, available: Rect, dpi: u32) -> Option
     let width = if available.width() >= scale(104) {
         scale(96)
     } else {
-        scale(56)
+        scale(58)
     };
     let height = scale(36);
-    if available.width() < width + scale(2) || available.height() < height {
+    if available.width() < width || available.height() < height {
         return None;
     }
-    let right = available.right
-        - if width == scale(96) {
-            scale(4)
-        } else {
-            scale(1)
-        };
+    let right = available.right - if width == scale(96) { scale(4) } else { 0 };
     let top = available.top + (available.height() - height) / 2;
     Some(Rect {
         left: right - width,

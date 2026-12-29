@@ -205,20 +205,24 @@ fn light_taskbar() -> bool {
 /// Turns white-on-black text into premultiplied ARGB. Alpha never reaches 0, because Windows
 /// passes clicks on fully transparent pixels to the taskbar.
 fn text_pixel(pixel: u32, light: bool) -> u32 {
-    let coverage = (pixel & 0xff).max(1);
+    // ClearType colors the edges, which only suits an opaque background. Average them to gray.
+    let sum = (pixel & 0xff) + (pixel >> 8 & 0xff) + (pixel >> 16 & 0xff);
+    let coverage = (sum / 3).max(1);
     let color = if light || coverage == 1 { 0 } else { coverage };
     (coverage << 24) | (color * 0x01_0101)
 }
 
-fn draw(hwnd: HWND, width: i32, height: i32, values: [Option<f64>; 2]) {
+fn draw(hwnd: HWND, width: i32, height: i32, mut values: [Option<f64>; 2]) {
     unsafe {
         let dpi = GetDpiForWindow(hwnd) as i32;
         let compact = width < dpi * 80 / 96;
-        // Segoe UI would overlap in the compact width.
-        let (face, font_size, bar, left, right) = if compact {
-            (w!("Bahnschrift SemiCondensed"), 11, 2, 4, 0)
+        // The compact width has no room for larger text or decimals, and "Claude 100%" barely fits.
+        let (font_size, bar, left, right) = if compact {
+            values = values.map(|v| v.map(f64::trunc));
+            let full = values[1].is_some_and(|v| v >= 100.);
+            (10, 2, if full { 4 } else { 6 }, 0)
         } else {
-            (w!("Segoe UI"), 14, 3, 9, 3)
+            (14, 3, 11, 3)
         };
         let scale = |n: i32| (n * dpi + 48) / 96;
         let info = BITMAPINFO {
@@ -250,10 +254,9 @@ fn draw(hwnd: HWND, width: i32, height: i32, values: [Option<f64>; 2]) {
             DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,
             CLIP_DEFAULT_PRECIS,
-            // ClearType needs an opaque background.
-            ANTIALIASED_QUALITY,
+            FONT_QUALITY(CLEARTYPE_NATURAL_QUALITY as _),
             DEFAULT_PITCH.0 as u32,
-            face,
+            w!("Segoe UI"),
         );
         let old_font = SelectObject(dc, font.into());
         SetBkMode(dc, TRANSPARENT);
