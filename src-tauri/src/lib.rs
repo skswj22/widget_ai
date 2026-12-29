@@ -19,6 +19,7 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("위젯 창을 열 수 없습니다")
 }
+pub mod claude_link;
 pub mod model;
 pub mod modes;
 pub mod providers;

@@ -1,0 +1,342 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum LinkState {
+    Off,
+    Managed,
+    Legacy,
+    Conflict,
+}
+
+pub struct LinkPaths {
+    pub settings: PathBuf,
+    pub helper: PathBuf,
+    pub metadata: PathBuf,
+}
+
+impl LinkPaths {
+    pub fn current() -> io::Result<Self> {
+        let home = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".claude")))
+            .ok_or(io::ErrorKind::NotFound)?;
+        let app_data = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
+        Ok(Self {
+            settings: home.join("settings.json"),
+            helper: std::env::current_exe()?.with_file_name("widget-statusline.exe"),
+            metadata: PathBuf::from(app_data)
+                .join("widget_ai")
+                .join("claude-link.json"),
+        })
+    }
+
+    fn command(&self) -> String {
+        format!("\"{}\" --managed", self.helper.display())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Link {
+    settings: PathBuf,
+    original: Option<Value>,
+    registered: Value,
+}
+
+fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_settings(bytes: Option<&[u8]>) -> io::Result<Value> {
+    let Some(bytes) = bytes else {
+        return Ok(json!({}));
+    };
+    let data: Value =
+        serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes))?;
+    if !data.is_object() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(data)
+}
+
+fn read_link(paths: &LinkPaths) -> io::Result<Option<Link>> {
+    let Some(bytes) = read_optional(&paths.metadata)? else {
+        return Ok(None);
+    };
+    let link: Link = serde_json::from_slice(&bytes)?;
+    if link.settings != paths.settings {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "다른 설정 폴더의 연결입니다",
+        ));
+    }
+    Ok(Some(link))
+}
+
+fn current_state(paths: &LinkPaths, settings: &Value, link: Option<&Link>) -> LinkState {
+    let status = settings.get("statusLine");
+    if let Some(link) = link {
+        return if status == Some(&link.registered) && link.registered["command"] == paths.command()
+        {
+            LinkState::Managed
+        } else {
+            LinkState::Conflict
+        };
+    }
+    if status
+        .and_then(|v| v["command"].as_str())
+        .is_some_and(|cmd| cmd.to_ascii_lowercase().contains("widget-statusline.exe"))
+    {
+        return LinkState::Conflict;
+    }
+    LinkState::Off
+}
+
+pub fn inspect(paths: &LinkPaths) -> io::Result<LinkState> {
+    let settings = parse_settings(read_optional(&paths.settings)?.as_deref())?;
+    Ok(current_state(paths, &settings, read_link(paths)?.as_ref()))
+}
+
+fn parent(path: &Path) -> io::Result<&Path> {
+    path.parent()
+        .ok_or_else(|| io::ErrorKind::InvalidInput.into())
+}
+
+fn replace_if_unchanged(path: &Path, previous: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+    let dir = parent(path)?;
+    fs::create_dir_all(dir)?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    if read_optional(path)?.as_deref() != previous {
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "연결 중 설정이 변경되었습니다",
+        ));
+    }
+    if previous.is_none() {
+        staged.persist_noclobber(path)?;
+    } else {
+        staged.persist(path)?;
+    }
+    Ok(())
+}
+
+fn backup(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut copy = tempfile::Builder::new()
+        .prefix("settings.json.bak-widget-")
+        .tempfile_in(parent(path)?)?;
+    copy.write_all(bytes)?;
+    copy.as_file().sync_all()?;
+    copy.keep()?;
+    Ok(())
+}
+
+fn save_settings(path: &Path, previous: Option<&[u8]>, settings: &Value) -> io::Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(settings)?;
+    bytes.push(b'\n');
+    if previous.is_some_and(|b| b.starts_with(&[0xef, 0xbb, 0xbf])) {
+        bytes.splice(..0, [0xef, 0xbb, 0xbf]);
+    }
+    replace_if_unchanged(path, previous, &bytes)?;
+    if read_optional(path)?.as_deref() != Some(bytes.as_slice()) {
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "저장된 설정이 변경되었습니다",
+        ));
+    }
+    Ok(())
+}
+
+fn lock(paths: &LinkPaths) -> io::Result<File> {
+    fs::create_dir_all(parent(&paths.metadata)?)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(paths.metadata.with_extension("lock"))?;
+    file.try_lock().map_err(io::Error::from)?;
+    Ok(file)
+}
+
+pub fn set_enabled(paths: &LinkPaths, enabled: bool) -> io::Result<LinkState> {
+    let _lock = lock(paths)?;
+    let raw = read_optional(&paths.settings)?;
+    let mut settings = parse_settings(raw.as_deref())?;
+    let link = read_link(paths)?;
+    let state = current_state(paths, &settings, link.as_ref());
+    if state == LinkState::Conflict || enabled == (state == LinkState::Managed) {
+        return Ok(state);
+    }
+    if enabled {
+        if !paths.helper.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "상태줄 보조 프로그램을 찾을 수 없습니다",
+            ));
+        }
+        let original = settings.get("statusLine").cloned();
+        if original.as_ref().is_some_and(|v| {
+            v["type"] != "command" || v["command"].as_str().is_none_or(|s| s.trim().is_empty())
+        }) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "기존 상태줄 형식을 확인할 수 없습니다",
+            ));
+        }
+        let mut registered = original
+            .clone()
+            .unwrap_or_else(|| json!({"type":"command"}));
+        registered["command"] = json!(paths.command());
+        let link = Link {
+            settings: paths.settings.clone(),
+            original,
+            registered: registered.clone(),
+        };
+        if let Some(bytes) = raw.as_deref() {
+            backup(&paths.settings, bytes)?;
+        }
+        replace_if_unchanged(&paths.metadata, None, &serde_json::to_vec(&link)?)?;
+        settings["statusLine"] = registered;
+        if let Err(error) = save_settings(&paths.settings, raw.as_deref(), &settings) {
+            // Keep the original command if the settings file might already refer to the helper.
+            if read_optional(&paths.settings).ok().as_ref() == Some(&raw) {
+                let _ = fs::remove_file(&paths.metadata);
+            }
+            return Err(error);
+        }
+    } else if let Some(link) = link {
+        if let Some(original) = link.original {
+            settings["statusLine"] = original;
+        } else {
+            settings.as_object_mut().unwrap().remove("statusLine");
+        }
+        save_settings(&paths.settings, raw.as_deref(), &settings)?;
+        fs::remove_file(&paths.metadata)?;
+    }
+    inspect(paths)
+}
+
+pub fn previous_command(paths: &LinkPaths) -> io::Result<Option<String>> {
+    let link = read_link(paths)?.ok_or(io::ErrorKind::NotFound)?;
+    if link.registered["command"] != paths.command() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(link
+        .original
+        .and_then(|item| item["command"].as_str().map(str::to_owned)))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample() -> (tempfile::TempDir, LinkPaths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LinkPaths {
+            settings: dir.path().join("설정 파일/settings.json"),
+            helper: dir.path().join("Widget AI/widget-statusline.exe"),
+            metadata: dir.path().join("local/link.json"),
+        };
+        fs::create_dir_all(paths.helper.parent().unwrap()).unwrap();
+        fs::create_dir_all(paths.settings.parent().unwrap()).unwrap();
+        fs::write(&paths.helper, b"test").unwrap();
+        (dir, paths)
+    }
+
+    fn read(paths: &LinkPaths) -> Value {
+        serde_json::from_slice(&fs::read(&paths.settings).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn round_trip_empty() {
+        let (_dir, paths) = sample();
+        assert_eq!(inspect(&paths).unwrap(), LinkState::Off);
+        assert!(!paths.settings.exists());
+        assert_eq!(set_enabled(&paths, true).unwrap(), LinkState::Managed);
+        assert_eq!(previous_command(&paths).unwrap(), None);
+        assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Off);
+        assert!(read(&paths).get("statusLine").is_none());
+        let original =
+            json!({"type":"command","command":"pwsh -File \"D:/테스트 폴더/a.ps1\"","padding":3});
+        fs::write(&paths.settings, json!({"statusLine":original}).to_string()).unwrap();
+        set_enabled(&paths, true).unwrap();
+        assert_eq!(
+            previous_command(&paths).unwrap().unwrap(),
+            original["command"]
+        );
+        assert_eq!(read(&paths)["statusLine"]["padding"], 3);
+        set_enabled(&paths, false).unwrap();
+        assert_eq!(read(&paths)["statusLine"], original);
+    }
+
+    #[test]
+    fn preserve_other_edits() {
+        let (_dir, paths) = sample();
+        fs::write(&paths.settings, r#"{"theme":"dark"}"#).unwrap();
+        set_enabled(&paths, true).unwrap();
+        let mut current = read(&paths);
+        current["theme"] = json!("light");
+        fs::write(&paths.settings, current.to_string()).unwrap();
+        set_enabled(&paths, false).unwrap();
+        assert_eq!(read(&paths), json!({"theme":"light"}));
+    }
+
+    #[test]
+    fn manual_override() {
+        let (_dir, paths) = sample();
+        set_enabled(&paths, true).unwrap();
+        let manual = json!({"statusLine":{"type":"command","command":"custom"}});
+        fs::write(&paths.settings, manual.to_string()).unwrap();
+        assert_eq!(inspect(&paths).unwrap(), LinkState::Conflict);
+        assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Conflict);
+        assert_eq!(read(&paths), manual);
+    }
+
+    #[test]
+    fn reject_corrupt_or_changed() {
+        let (dir, mut paths) = sample();
+        fs::write(&paths.settings, b"{bad").unwrap();
+        assert!(set_enabled(&paths, true).is_err());
+        assert_eq!(fs::read(&paths.settings).unwrap(), b"{bad");
+        fs::write(&paths.settings, b"{}").unwrap();
+        fs::write(&paths.settings, br#"{"other":true}"#).unwrap();
+        assert!(replace_if_unchanged(&paths.settings, Some(b"{}"), b"{}").is_err());
+        assert_eq!(read(&paths)["other"], true);
+        paths.metadata = dir.path().join("blocked/link.json");
+        fs::write(paths.metadata.parent().unwrap(), b"blocked").unwrap();
+        assert!(set_enabled(&paths, true).is_err());
+        assert_eq!(read(&paths)["other"], true);
+    }
+
+    #[test]
+    fn repeat_toggle() {
+        let (_dir, paths) = sample();
+        fs::write(&paths.settings, br#"{"theme":"dark"}"#).unwrap();
+        set_enabled(&paths, true).unwrap();
+        let data = fs::read(&paths.settings).unwrap();
+        let count = fs::read_dir(paths.settings.parent().unwrap())
+            .unwrap()
+            .count();
+        set_enabled(&paths, true).unwrap();
+        assert_eq!(fs::read(&paths.settings).unwrap(), data);
+        assert_eq!(
+            fs::read_dir(paths.settings.parent().unwrap())
+                .unwrap()
+                .count(),
+            count
+        );
+        set_enabled(&paths, false).unwrap();
+        assert_eq!(set_enabled(&paths, false).unwrap(), LinkState::Off);
+    }
+}

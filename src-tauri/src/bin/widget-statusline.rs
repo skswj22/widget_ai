@@ -1,6 +1,6 @@
 // Stays a console program: a windowless one would open a console for the command it forwards to.
 use std::io::{self, Read};
-use widget_ai_lib::statusline;
+use widget_ai_lib::{claude_link, statusline};
 
 fn main() -> io::Result<()> {
     let mut input = Vec::new();
@@ -10,6 +10,12 @@ fn main() -> io::Result<()> {
     }
     let mut args = std::env::args_os().skip(1);
     if let Some(command) = args.next() {
+        if command == "--managed" {
+            let paths = claude_link::LinkPaths::current()?;
+            let previous = claude_link::previous_command(&paths)?;
+            let code = statusline::forward_managed(previous.as_deref(), &input, &mut io::stdout())?;
+            std::process::exit(code);
+        }
         let code = statusline::forward(
             &command,
             &args.collect::<Vec<_>>(),
