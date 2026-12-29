@@ -13,8 +13,8 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::*,
-        System::{LibraryLoader::GetModuleHandleW, Registry::*},
-        UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+        System::{Com::*, LibraryLoader::GetModuleHandleW, Registry::*},
+        UI::{Accessibility::*, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
     },
     core::{Result, w},
 };
@@ -54,6 +54,7 @@ struct WindowState {
     mini: Mini,
     placement: Placement,
     restart: u32,
+    app_edge: Arc<Mutex<Option<i32>>>,
 }
 
 thread_local! {
@@ -69,7 +70,55 @@ fn rect(r: RECT) -> Rect {
     }
 }
 
-fn locate() -> Option<(Rect, Rect)> {
+/// The mini stays beside the tray. Only the rightmost app button matters here.
+/// Keep COM calls off the window thread so a slow Explorer cannot block its message loop.
+fn watch_app_edge(edge: Arc<Mutex<Option<i32>>>) {
+    std::thread::spawn(move || unsafe {
+        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+            return;
+        }
+        if let Ok(automation) =
+            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+        {
+            while Arc::strong_count(&edge) > 1 {
+                let next = app_button_end(&automation);
+                *edge.lock().unwrap() = next;
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+        CoUninitialize();
+    });
+}
+
+fn app_button_end(automation: &IUIAutomation) -> Option<i32> {
+    unsafe {
+        let tray = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
+        let root = automation.ElementFromHandle(tray).ok()?;
+        let cache = automation.CreateCacheRequest().ok()?;
+        cache.AddProperty(UIA_ControlTypePropertyId).ok()?;
+        cache.AddProperty(UIA_BoundingRectanglePropertyId).ok()?;
+        let condition = automation.CreateTrueCondition().ok()?;
+        let items = root
+            .FindAllBuildCache(TreeScope_Descendants, &condition, &cache)
+            .ok()?;
+        let notify = FindWindowExW(Some(tray), None, w!("TrayNotifyWnd"), None).ok()?;
+        let mut edge = RECT::default();
+        GetWindowRect(notify, &mut edge).ok()?;
+        let mut end = None;
+        for index in 0..items.Length().ok()? {
+            let item = items.GetElement(index).ok()?;
+            if item.CachedControlType().ok()? == UIA_ButtonControlTypeId {
+                let bounds = item.CachedBoundingRectangle().ok()?;
+                if bounds.right > bounds.left && bounds.left < edge.left {
+                    end = Some(end.unwrap_or(i32::MIN).max(bounds.right));
+                }
+            }
+        }
+        end
+    }
+}
+
+fn locate(app_end: i32) -> Option<(Rect, Rect)> {
     unsafe {
         let tray = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
         if !IsWindowVisible(tray).as_bool() {
@@ -101,20 +150,33 @@ fn locate() -> Option<(Rect, Rect)> {
         let notify = FindWindowExW(Some(tray), None, w!("TrayNotifyWnd"), None).ok()?;
         let mut edge = RECT::default();
         GetWindowRect(notify, &mut edge).ok()?;
-        let mini = place_mini(bar, rect(info.rcMonitor), edge.left, GetDpiForWindow(tray))?;
+        let mini = place_mini(
+            bar,
+            rect(info.rcMonitor),
+            edge.left,
+            app_end,
+            GetDpiForWindow(tray),
+        )?;
         Some((mini, rect(info.rcWork)))
     }
 }
 
 fn reposition(hwnd: HWND, reset: bool) {
-    let Some(visible) = STATE.with_borrow(|state| {
-        state
-            .as_ref()
-            .map(|s| s.mini.visible.load(Ordering::Relaxed))
+    let Some((visible, app_end)) = STATE.with_borrow(|state| {
+        state.as_ref().map(|s| {
+            (
+                s.mini.visible.load(Ordering::Relaxed),
+                *s.app_edge.lock().unwrap(),
+            )
+        })
     }) else {
         return;
     };
-    let next = if visible { locate() } else { None };
+    let next = if visible {
+        app_end.and_then(locate)
+    } else {
+        None
+    };
     let Some((next, changed, values)) = STATE.with_borrow_mut(|state| {
         let state = state.as_mut()?;
         *state.mini.bounds.lock().unwrap() = next;
@@ -188,7 +250,8 @@ fn draw(hwnd: HWND, width: i32, height: i32, mut values: [Option<f64>; 2]) {
         let dpi = GetDpiForWindow(hwnd) as i32;
         // The width has no room for decimals, and "Claude 100%" barely fits.
         values = values.map(|v| v.map(f64::trunc));
-        let left = if values[1].is_some_and(|v| v >= 100.) {
+        let compact = width < (70 * dpi + 48) / 96;
+        let left = if compact || values[1].is_some_and(|v| v >= 100.) {
             4
         } else {
             6
@@ -211,50 +274,58 @@ fn draw(hwnd: HWND, width: i32, height: i32, mut values: [Option<f64>; 2]) {
         };
         let dc = CreateCompatibleDC(None);
         let old_bitmap = SelectObject(dc, bitmap.into());
-        let font = CreateFontW(
-            -scale(12),
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            // ClearType needs an opaque background.
-            ANTIALIASED_QUALITY,
-            DEFAULT_PITCH.0 as u32,
-            // The Windows 11 interface font.
-            w!("Segoe UI Variable Text"),
-        );
-        let old_font = SelectObject(dc, font.into());
+        let mut rows = ["Codex", "Claude"].map(|label| label.encode_utf16().collect::<Vec<_>>());
+        let mut numbers = values.map(|value| percent(value).encode_utf16().collect::<Vec<_>>());
+        let mut font = HFONT::default();
+        let mut old_font = HGDIOBJ::default();
+        for px in [12, 11, 10] {
+            let candidate = CreateFontW(
+                -scale(px),
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                ANTIALIASED_QUALITY,
+                DEFAULT_PITCH.0 as u32,
+                w!("Segoe UI Variable Text"),
+            );
+            let previous = SelectObject(dc, candidate.into());
+            if font == HFONT::default() {
+                old_font = previous;
+            } else {
+                let _ = DeleteObject(font.into());
+            }
+            font = candidate;
+            let fits = rows.iter().zip(&numbers).all(|(label, value)| {
+                let mut a = SIZE::default();
+                let mut b = SIZE::default();
+                let _ = GetTextExtentPoint32W(dc, label, &mut a);
+                let _ = GetTextExtentPoint32W(dc, value, &mut b);
+                a.cx + b.cx + scale(left + 1) <= width
+            });
+            if fits {
+                break;
+            }
+        }
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, COLORREF(0xffffff));
-        for (index, label) in ["Codex", "Claude"].iter().enumerate() {
-            let index = index as i32;
+        for index in 0..rows.len() {
+            let y = index as i32;
             let mut row = RECT {
                 left: scale(left),
-                top: index * height / 2,
+                top: y * height / 2,
                 right: width,
-                bottom: (index + 1) * height / 2,
+                bottom: (y + 1) * height / 2,
             };
             let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP;
-            DrawTextW(
-                dc,
-                &mut label.encode_utf16().collect::<Vec<_>>(),
-                &mut row,
-                flags | DT_LEFT,
-            );
-            DrawTextW(
-                dc,
-                &mut percent(values[index as usize])
-                    .encode_utf16()
-                    .collect::<Vec<_>>(),
-                &mut row,
-                flags | DT_RIGHT,
-            );
+            DrawTextW(dc, &mut rows[index], &mut row, flags | DT_LEFT);
+            DrawTextW(dc, &mut numbers[index], &mut row, flags | DT_RIGHT);
         }
         let _ = GdiFlush();
         let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (width * height) as usize);
@@ -354,13 +425,16 @@ fn run(app: AppHandle, mini: Mini) -> Result<()> {
             Some(instance),
             None,
         )?;
+        let app_edge = Arc::new(Mutex::new(None));
+        watch_app_edge(app_edge.clone());
         STATE.set(Some(WindowState {
+            app_edge,
             app,
             mini,
             placement: Placement::default(),
             restart: RegisterWindowMessageW(w!("TaskbarCreated")),
         }));
-        SetTimer(Some(hwnd), 1, 1500, None);
+        SetTimer(Some(hwnd), 1, 250, None);
         reposition(hwnd, false);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
