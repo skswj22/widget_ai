@@ -1,6 +1,6 @@
-import gpt from '../images/logo/svg/gpt.svg'
-import claude from '../images/logo/svg/claude.svg'
-import agy from '../images/logo/svg/agy.svg'
+import gpt from './logos/gpt.svg'
+import claude from './logos/claude.svg'
+import agy from './logos/agy.svg'
 import './widget.css'
 
 const tools = {

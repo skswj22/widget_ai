@@ -33,7 +33,7 @@ Codex와 Claude 이름을 두 줄로 놓고 5H 사용률을 오른쪽에 맞춘�
 - 최대 너비 454px. 검정 배경 #000, 카드 #151515. 위젯과 카드 안쪽 여백, 카드와 요소 사이 간격은 9px이다.
 - 막대는 10칸이며 한 칸은 10%다. 34%라면 세 칸과 네 번째 칸의 40%를 채운다. 채움색은 흰색, #D97757, #4896FF 순이다.
 - 둘째 줄 오른쪽에 플랜명과 5H 초기화까지 남은 시간을 11px로 표시한다. 예시는 **Plus ↻ 4시간 32분**이다. 플랜을 알 수 없으면 시간만 표시한다.
-- 로고는 [GPT](../../../images/logo/svg/gpt.svg), [Claude](../../../images/logo/svg/claude.svg), [agy](../../../images/logo/svg/agy.svg)를 사용한다. agy는 SVG 안에 PNG와 클리핑 경로가 포함된다.
+- 로고는 [GPT](../../../src/logos/gpt.svg), [Claude](../../../src/logos/claude.svg), [agy](../../../src/logos/agy.svg)를 사용한다. agy는 SVG 안에 PNG와 클리핑 경로가 포함된다.
 
 ### 도구별 상세
 
