@@ -106,6 +106,14 @@ fn publish(app: &AppHandle, state: &RefreshState) {
     let _ = app.emit("usage-changed", &state.snapshot);
 }
 
+fn interval(tool: Tool) -> Duration {
+    Duration::from_secs(match tool {
+        Tool::Codex => 60,
+        // Claude's usage service refuses clients that ask too often.
+        Tool::Claude | Tool::Agy => 120,
+    })
+}
+
 fn root(tool: Tool) -> Option<PathBuf> {
     let (key, folder) = match tool {
         Tool::Codex => ("CODEX_HOME", ".codex"),
@@ -145,7 +153,7 @@ pub fn start(app: &AppHandle) {
                     publish(&handle, &guard)
                 }
                 drop(guard);
-                std::thread::sleep(Duration::from_secs(300).saturating_sub(started.elapsed()));
+                std::thread::sleep(interval(tool).saturating_sub(started.elapsed()));
             }
         });
     }

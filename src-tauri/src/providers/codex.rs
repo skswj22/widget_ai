@@ -7,19 +7,39 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) fn account() -> Option<Identity> {
+pub(super) fn account(now: i64) -> (Option<Identity>, Option<Windows>) {
     let input = concat!(
         r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"widget_ai","version":"0.1.0"}}}"#,
         "\n",
         r#"{"method":"initialized"}"#,
         "\n",
         r#"{"id":2,"method":"account/read","params":{"refreshToken":false}}"#,
+        "\n",
+        r#"{"id":3,"method":"account/rateLimits/read"}"#,
         "\n"
     );
-    let response = query("codex", &["app-server"], Some(input))?;
-    let data: Value = serde_json::from_str(&response).ok()?;
-    let account = &data["result"]["account"];
-    identity(account["email"].as_str()?, account["planType"].as_str())
+    query("codex", &["app-server"], Some(input))
+        .map(|text| replies(&text, now))
+        .unwrap_or_default()
+}
+
+pub(super) fn replies(text: &str, now: i64) -> (Option<Identity>, Option<Windows>) {
+    let mut found = (None, None);
+    for reply in text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    {
+        let account = &reply["result"]["account"];
+        if let Some(email) = account["email"].as_str() {
+            found.0 = identity(email, account["planType"].as_str());
+        }
+        let limits = &reply["result"]["rateLimits"];
+        if limits.is_object() {
+            let keys = ["windowDurationMins", "usedPercent", "resetsAt"];
+            found.1 = Some(windows(limits, keys, now));
+        }
+    }
+    found
 }
 
 fn latest<'a>(lines: impl Iterator<Item = &'a str>) -> Option<(String, Value)> {
@@ -39,16 +59,14 @@ fn latest<'a>(lines: impl Iterator<Item = &'a str>) -> Option<(String, Value)> {
         .max_by(|a, b| a.0.cmp(&b.0))
 }
 
-fn windows(data: &Value, now: i64) -> Windows {
+const LOGGED: [&str; 3] = ["window_minutes", "used_percent", "resets_at"];
+
+fn windows(data: &Value, [span, used, reset]: [&str; 3], now: i64) -> Windows {
     let get = |minutes: i64| {
         let window = [&data["primary"], &data["secondary"]]
             .into_iter()
-            .find(|item| item["window_minutes"].as_i64() == Some(minutes))?;
-        valid_limit(
-            window["used_percent"].as_f64()?,
-            window["resets_at"].as_i64(),
-            now,
-        )
+            .find(|item| item[span].as_i64() == Some(minutes))?;
+        valid_limit(window[used].as_f64()?, window[reset].as_i64(), now)
     };
     (get(300), get(10080))
 }
@@ -56,7 +74,7 @@ fn windows(data: &Value, now: i64) -> Windows {
 #[cfg(test)]
 pub(super) fn limits<'a>(lines: impl Iterator<Item = &'a str>, now: i64) -> Windows {
     latest(lines)
-        .map(|(_, data)| windows(&data, now))
+        .map(|(_, data)| windows(&data, LOGGED, now))
         .unwrap_or_default()
 }
 
@@ -96,6 +114,6 @@ pub(super) fn newest(mut files: Vec<PathBuf>, now: i64) -> Windows {
             best = found;
         }
     }
-    best.map(|(_, data)| windows(&data, now))
+    best.map(|(_, data)| windows(&data, LOGGED, now))
         .unwrap_or_default()
 }

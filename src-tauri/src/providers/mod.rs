@@ -34,6 +34,9 @@ fn identity(email: &str, plan: Option<&str>) -> Option<Identity> {
     })
 }
 
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// With `input`, talks JSON-RPC and returns the replies to requests 2 and 3, one per line.
 fn query(program: &str, args: &[&str], input: Option<&str>) -> Option<String> {
     let mut child = Command::new(program)
         .args(args)
@@ -53,17 +56,21 @@ fn query(program: &str, args: &[&str], input: Option<&str>) -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut text = String::new();
+        let mut replies = 0;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if is_rpc
-                && serde_json::from_str::<Value>(&line)
-                    .ok()
-                    .is_some_and(|v| v["id"] == 2)
-            {
-                let _ = tx.send(line);
-                return;
+            if is_rpc {
+                let reply = serde_json::from_str::<Value>(&line)
+                    .is_ok_and(|v| v["id"] == 2 || v["id"] == 3);
+                if !reply {
+                    continue;
+                }
+                replies += 1;
             }
             text.push_str(&line);
             text.push('\n');
+            if replies == 2 {
+                break;
+            }
         }
         let _ = tx.send(text);
     });
@@ -72,9 +79,9 @@ fn query(program: &str, args: &[&str], input: Option<&str>) -> Option<String> {
         if let Some(input) = input {
             stdin.as_mut()?.write_all(input.as_bytes()).ok()?;
         }
-        let output = rx.recv_timeout(Duration::from_secs(12)).ok()?;
+        let output = rx.recv_timeout(TIMEOUT).ok()?;
         drop(stdin.take());
-        while start.elapsed() < Duration::from_secs(12) {
+        while start.elapsed() < TIMEOUT {
             if let Some(status) = child.try_wait().ok()? {
                 return status.success().then_some(output);
             }
@@ -99,8 +106,13 @@ pub fn collect(tool: Tool, now: i64) -> Reading {
 pub(crate) fn collect_with_identity(tool: Tool, now: i64) -> (Reading, Option<u64>) {
     let mut key = None;
     let mut reading = Reading::empty(tool);
+    let mut live = None;
     let account = match tool {
-        Tool::Codex => codex::account(),
+        Tool::Codex => {
+            let (account, limits) = codex::account(now);
+            live = limits;
+            account
+        }
         Tool::Claude => claude::account(),
         Tool::Agy => agy::account(),
     };
@@ -113,9 +125,12 @@ pub(crate) fn collect_with_identity(tool: Tool, now: i64) -> (Reading, Option<u6
         ));
     }
     (reading.five, reading.week) = match tool {
-        Tool::Codex => codex::recent(now),
+        Tool::Codex => live.unwrap_or_else(|| codex::recent(now)),
         Tool::Claude => crate::statusline::location()
-            .map(|p| crate::statusline::read_limits(&p, now))
+            .map(|path| {
+                claude::refresh(&path);
+                crate::statusline::read_limits(&path, chrono::Utc::now().timestamp())
+            })
             .unwrap_or_default(),
         Tool::Agy => json("agy", &["usage", "--json"])
             .map(|data| agy::limits(&data, now))
@@ -184,6 +199,49 @@ mod tests {
         assert_eq!(identity.plan.as_deref(), Some("Team"));
         assert_eq!(identity.email.as_deref(), Some("sam***@example.com"));
         assert!(claude::identity(&serde_json::Value::Null).is_none());
+    }
+
+    #[test]
+    fn claude_usage_text() {
+        use chrono::TimeZone;
+        let at = |y, m, d, h, min| {
+            chrono::Local
+                .with_ymd_and_hms(y, m, d, h, min, 0)
+                .unwrap()
+                .timestamp()
+        };
+        let now = at(2026, 12, 29, 13, 20);
+        let reply = |turns: i64, text: &str| serde_json::json!({"num_turns":turns,"is_error":false,"result":text});
+        let text = "Using your subscription\n\nCurrent session: 11% used · 2h 58m of 5h · resets Dec 29, 3:20pm (Asia/Seoul)\nCurrent week (all models): 2.5% used · day 1 of 7 · resets Jan 4, 2027, 9pm (Asia/Seoul)\nCurrent week (Opus): 90% used\n\nLast 24h\n  93%  Start fresh";
+        let (five, week) = claude::limits(&reply(0, text), now).unwrap();
+        let limit = |used, reset| {
+            Some(Limit {
+                used,
+                reset_at: Some(reset),
+            })
+        };
+        assert_eq!(five, limit(11., at(2026, 12, 29, 15, 20)));
+        assert_eq!(week, limit(2.5, at(2027, 1, 4, 21, 0)));
+        // A date without a year means the next one.
+        let text = "Current session: 0% used · resets Jan 1, 12:05am (Asia/Seoul)";
+        let (five, week) = claude::limits(&reply(0, text), now).unwrap();
+        assert_eq!(five, limit(0., at(2027, 1, 1, 0, 5)));
+        assert_eq!(week, None);
+        assert!(claude::limits(&reply(0, "Unknown command"), now).is_none());
+    }
+
+    #[test]
+    fn codex_live() {
+        let replies = r#"{"id":3,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":50},"secondary":{"usedPercent":16,"windowDurationMins":10080,"resetsAt":90}}}}
+{"id":2,"result":{"account":{"email":"sample@example.com","planType":"plus"}}}"#;
+        let (account, limits) = codex::replies(replies, 10);
+        assert_eq!(account.unwrap().plan.as_deref(), Some("Plus"));
+        let (five, week) = limits.unwrap();
+        assert_eq!(five.unwrap().used, 100.);
+        assert_eq!(week.unwrap().reset_at, Some(90));
+        // Offline or signed out: keep using the session files.
+        let (account, limits) = codex::replies(r#"{"id":3,"error":{"code":1}}"#, 10);
+        assert!(account.is_none() && limits.is_none());
     }
 
     #[test]

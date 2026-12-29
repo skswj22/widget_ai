@@ -44,6 +44,25 @@ pub fn save_limits(path: &Path, input: &[u8], now: i64) -> io::Result<()> {
     if five.is_none() && week.is_none() {
         return Ok(());
     }
+    let (old_five, old_week) = read_limits(path, now);
+    store(path, now, newer(old_five, five), newer(old_week, week))
+}
+
+/// An idle session may repeat an old value. Usage only grows until the window resets.
+fn newer(old: Option<Limit>, new: Option<Limit>) -> Option<Limit> {
+    let (Some(a), Some(b)) = (old, new) else {
+        return new.or(old);
+    };
+    let ahead = a.reset_at.unwrap_or(0) - b.reset_at.unwrap_or(0);
+    // The two sources may round the same reset time differently.
+    if ahead > 120 || (ahead.abs() <= 120 && a.used > b.used) {
+        old
+    } else {
+        new
+    }
+}
+
+pub fn store(path: &Path, now: i64, five: Option<Limit>, week: Option<Limit>) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
@@ -131,6 +150,31 @@ mod tests {
         fs::write(&path, "bad").unwrap();
         assert_eq!(read_limits(&path, 1), (None, None));
         fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn idle_session_keeps_newer_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("limits.json");
+        let limit = |used, reset| {
+            Some(Limit {
+                used,
+                reset_at: Some(reset),
+            })
+        };
+        let input = |used: i64, reset: i64| {
+            format!(
+                r#"{{"rate_limits":{{"five_hour":{{"used_percentage":{used},"resets_at":{reset}}}}}}}"#
+            )
+        };
+        store(&path, 1, limit(40., 1000), limit(5., 9000)).unwrap();
+        save_limits(&path, input(10, 1030).as_bytes(), 2).unwrap();
+        assert_eq!(read_limits(&path, 2), (limit(40., 1000), limit(5., 9000)));
+        save_limits(&path, input(41, 1000).as_bytes(), 3).unwrap();
+        assert_eq!(read_limits(&path, 3).0, limit(41., 1000));
+        save_limits(&path, input(2, 19000).as_bytes(), 4).unwrap();
+        assert_eq!(read_limits(&path, 4).0, limit(2., 19000));
+        store(&path, 5, limit(1., 1000), None).unwrap();
+        assert_eq!(read_limits(&path, 5), (limit(1., 1000), None));
     }
     #[test]
     fn preserve_statusline() {
