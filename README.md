@@ -35,11 +35,11 @@ Claude   76%
 - 이후 변경은 위젯 우클릭 → **설정...** 메뉴 사용.
 - 미선택 도구는 조회 제외. 1.0.0에서 업데이트 시 별도 확인 없이 기존 3개 도구 유지.
 
-### Claude Code 상태줄 연동(선택)
+### 빠른 조회(선택)
 
-- 위젯 우클릭 → **설정...** → **Claude 실시간 연동** 활성화.
-- 기존 상태줄 유지 및 Claude Code 응답 후 1~2초 내 사용률 반영(미반영 시 새 Claude Code 세션 시작 필요).
-- 연동 해제 시 원래 상태줄 복원 및 2분 주기 조회로 전환. 상세 내용은 [연동과 제거 방법](docs/claude-statusline.md) 참고.
+- 위젯 우클릭 → **설정...** → **빠른 조회** 활성화. 기본 1분 조회에 도구별 빠른 방식 추가.
+- Claude 사용 시 Claude 설정의 상태줄 변경(기존 상태줄은 그대로 표시, 미반영 시 새 Claude Code 세션 시작 필요). 상세 내용은 [연동과 제거 방법](docs/claude-statusline.md) 참고.
+- 해제 시 원래 상태줄 복원 및 1분 조회만 유지.
 
 ## 사용법
 
@@ -61,15 +61,15 @@ Claude   76%
 - 사용률은 잔여량이 아닌 **누적 사용량** 기준(소수점 반올림).
 - `0%`: 조회 값 0.5% 미만 / `—`: 미확인 상태 또는 초기화 시각 경과 후 갱신 대기.
 
-| 도구 | 한도 출처 | 갱신 주기 | 오늘·주간 토큰 |
+| 도구 | 한도 출처(1분마다 조회) | 빠른 조회 사용 시 | 오늘·주간 토큰 |
 | --- | --- | --- | --- |
-| Codex | `codex app-server` 계정 한도 | 1분, 세션 기록은 1초마다 확인 | 로컬 세션 기록 |
-| Claude Code | `claude -p "/usage"` 계정 한도 및 상태줄 | 2분(상태줄 1~2초) | 로컬 대화 기록 |
-| agy | `agy usage --json` Gemini 한도 | 2분, 대화 기록이 늘면 바로 조회 | 미표시 |
+| Codex | `codex app-server` 계정 한도 | 세션 기록 확인, 1초 안팎 | 로컬 세션 기록 |
+| Claude Code | `claude -p "/usage"` 계정 한도 | 상태줄에서 수신, 1~2초 | 로컬 대화 기록 |
+| agy | `agy usage --json` Gemini 한도 | 응답이 끝나면 바로 조회, 약 8~12초 | 미표시 |
 
 - 한도는 각 도구 서버의 계정 전체 기준이며 조회 시 토큰 미소모.
-- Codex는 계정 확인 후 새 세션 기록의 한도를 카드와 작업표시줄에 반영. 1분마다 직접 조회로 보정하고 토큰 합계 갱신.
-- agy는 이 PC의 대화 기록 파일 길이만 확인(내용 미열람). 응답이 끝나면 한도를 바로 조회하며 조회 간격은 최소 15초.
+- 빠른 조회는 이 PC의 사용량에만 적용. 타 PC 사용량과 토큰 합계는 1분마다 갱신.
+- agy 빠른 조회는 대화 기록 파일의 길이만 확인(내용 미열람), 조회 간격은 최소 15초.
 - Codex 한도 조회 실패 시 유효한 기존 값과 새 기록 사용. Claude는 마지막 값 유지 후 5분 뒤 재시도.
 - 주간 토큰은 오늘 포함 최근 7일 합계(주간 한도 초기화 시점과 상이 가능, 캐시 포함, 타 PC 사용량 제외).
 
@@ -77,9 +77,9 @@ Claude   76%
 
 - 이메일은 `abc***@example.com` 형식으로 앞 3글자만 표시(원문 화면·파일 미저장).
 - `%LOCALAPPDATA%\widget_ai` 저장 파일 3종:
-  - `modes.json`: 위젯 표시 여부, 위치, 흡착 면, 선택 도구 및 순서, 테마
+  - `modes.json`: 위젯 표시 여부, 위치, 흡착 면, 선택 도구 및 순서, 테마, 빠른 조회 여부
   - `claude-limits.json`: Claude 사용률, 초기화 시각, 수신 시각
-  - `claude-link.json`: Claude 실시간 연동 활성화 시 백업한 기존 상태줄 설정(해제 시 복원용)
+  - `claude-link.json`: 빠른 조회 활성화 시 백업한 기존 상태줄 설정(해제 시 복원용)
 
 ## 개발 환경
 
@@ -108,7 +108,7 @@ npx playwright test
 | --- | --- |
 | `src/` | 기본·상세·설정 화면 및 로고 |
 | `src-tauri/src/usage/` | 도구별 계정·한도 조회, 토큰 집계, 주기 갱신 |
-| `src-tauri/src/claude/` | Claude 상태줄 전달, 실시간 연동 활성화 및 복원 |
+| `src-tauri/src/claude/` | Claude 상태줄 전달, 연결 및 복원 |
 | `src-tauri/src/ui/` | 작업표시줄 위젯, 창 위치, 팝업·메뉴, 도구 설정 |
 | `src-tauri/src/bin/` | 상태줄 보조 프로그램 |
 | `src-tauri/installer/`, `scripts/` | 설치 프로그램 구성 및 빌드 스크립트 |
@@ -123,7 +123,7 @@ npx playwright test
 
 ## 문서
 
-- 설계: [전체 구성](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [설치와 Claude 연동](docs/superpowers/specs/2026-12-29-installer-claude-link-design.md), [계정 전환](docs/superpowers/specs/2026-12-29-account-reset-design.md), [도구 고르기](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편](docs/superpowers/specs/2026-12-30-theme-settings-design.md), [Codex 실시간 반영](docs/superpowers/specs/2026-12-30-codex-live-design.md), [agy 바로 조회](docs/superpowers/specs/2026-12-30-agy-live-design.md)
+- 설계: [전체 구성](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [설치와 Claude 연동](docs/superpowers/specs/2026-12-29-installer-claude-link-design.md), [계정 전환](docs/superpowers/specs/2026-12-29-account-reset-design.md), [도구 고르기](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편](docs/superpowers/specs/2026-12-30-theme-settings-design.md), [Codex 실시간 반영](docs/superpowers/specs/2026-12-30-codex-live-design.md), [agy 바로 조회](docs/superpowers/specs/2026-12-30-agy-live-design.md), [빠른 조회](docs/superpowers/specs/2026-12-30-fast-query-design.md)
 - [Windows 실기 검증](docs/windows-verification.md)
 - [Claude Code 상태줄 연동](docs/claude-statusline.md)
 
