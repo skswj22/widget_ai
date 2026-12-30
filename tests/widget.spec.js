@@ -6,8 +6,8 @@ const limit = (used, seconds = 16320) => ({ used, reset_at: now + seconds })
 const snapshot = {
   revision: 1,
   readings: [
-    { tool: 'codex', email: 'abc***@example.com', plan: 'Plus', five: limit(34), week: limit(18, 273600), tokens: { today: 13625566, week: 65885577 } },
-    { tool: 'claude', email: 'def***@example.com', plan: 'Team', five: limit(0), week: null, tokens: { today: 97029, week: 57056330 } },
+    { tool: 'codex', email: 'abc***@example.com', plan: 'Plus', five: limit(34), week: limit(18, 273600), tokens: { today: 12345678, week: 87654321 } },
+    { tool: 'claude', email: 'def***@example.com', plan: 'Team', five: limit(0), week: null, tokens: { today: 45678, week: 76543210 } },
     { tool: 'agy', email: 'ghi***@example.com', five: limit(99.6), week: limit(0.4) }
   ]
 }
@@ -56,9 +56,9 @@ test('detail_and_back', async ({ page }) => {
   await expect(page.locator('.panel i').first()).toHaveCSS('mask-size', '5% 100%')
   await expect(page.locator('.panel small')).toHaveCount(2)
   await expect(page.locator('header')).toContainText('abc***@example.com')
-  await expect(page.locator('.tokens .row')).toHaveText(['오늘13,625,566', '주간65,885,577'])
-  await expect(page.locator('.tokens')).toContainText('13,625,566')
-  await expect(page.locator('.tokens')).toContainText('65,885,577')
+  await expect(page.locator('.tokens .row')).toHaveText(['오늘12,345,678', '주간87,654,321'])
+  await expect(page.locator('.tokens')).toContainText('12,345,678')
+  await expect(page.locator('.tokens')).toContainText('87,654,321')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', { name: 'Codex 상세 보기' })).toBeFocused()
   await page.getByRole('button', { name: 'Antigravity 상세 보기' }).press('Enter')
