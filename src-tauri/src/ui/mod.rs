@@ -1,3 +1,4 @@
+pub mod autostart;
 pub mod instance;
 pub mod magnet;
 pub mod modes;

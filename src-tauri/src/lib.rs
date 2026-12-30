@@ -14,6 +14,7 @@ pub fn run() {
             ui::modes::open_repo,
             ui::modes::set_theme,
             ui::modes::set_fast,
+            ui::autostart::set_autostart,
             ui::setup::picker,
             ui::setup::choose_tools,
             update::check_update,

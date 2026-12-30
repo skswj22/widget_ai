@@ -1,3 +1,4 @@
+use super::autostart;
 use super::modes::{self, Shared, Theme, Widgets, clean};
 use crate::{
     update::Found,
@@ -19,6 +20,7 @@ pub struct Picker {
     tools: Vec<Choice>,
     theme: Theme,
     fast: bool,
+    autostart: bool,
     update: Option<String>,
     #[serde(flatten)]
     widgets: Widgets,
@@ -65,6 +67,7 @@ pub fn picker(state: State<'_, Shared>, found: State<'_, Found>) -> Picker {
         tools: choices(saved.as_deref(), providers::installed),
         theme: current.theme,
         fast: current.fast == Some(true),
+        autostart: autostart::enabled(),
         update: found.version(),
         widgets,
     }
