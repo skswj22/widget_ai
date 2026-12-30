@@ -118,9 +118,6 @@ fn json(program: &str, args: &[&str]) -> Option<Value> {
     serde_json::from_str(&query(program, args, None)?).ok()
 }
 
-pub fn collect(tool: Tool, now: i64) -> Reading {
-    collect_with_identity(tool, now).0
-}
 pub(crate) fn collect_with_identity(tool: Tool, now: i64) -> (Reading, Option<u64>) {
     let mut key = None;
     let mut reading = Reading::empty(tool);
