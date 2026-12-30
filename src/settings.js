@@ -1,9 +1,23 @@
 import { version } from '../package.json'
 import github from './logos/github.svg'
+import moon from './logos/moon.svg'
+import sun from './logos/sun.svg'
 import { element, logo, tools } from './view.js'
 
+export function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme
+  for (const button of document.querySelectorAll('.theme button')) button.setAttribute('aria-pressed', button.value === theme)
+}
+
+function icon(src) {
+  const image = element('img')
+  image.src = src
+  image.alt = ''
+  return image
+}
+
 /** Lets the user pick tools and put them in order. `done` gets the picked ones from top to bottom. */
-export function renderSettings(root, items, done, openRepo) {
+export function renderSettings(root, picker, { done, openRepo, setTheme }) {
   root.replaceChildren()
   root.className = 'settings'
   root.onkeydown = null
@@ -52,7 +66,7 @@ export function renderSettings(root, items, done, openRepo) {
     }
   }
 
-  for (const { tool, selected, installed } of items) {
+  for (const { tool, selected, installed } of picker.tools) {
     const row = element('li', null, 'tool')
     const [name] = tools[tool]
     const check = element('input')
@@ -78,13 +92,20 @@ export function renderSettings(root, items, done, openRepo) {
   finish.onclick = () => done(picked().map(row => row.dataset.tool))
   const footer = element('footer')
   const repo = element('button', null, 'repo')
-  const mark = element('img')
-  mark.src = github
-  mark.alt = ''
-  repo.append(mark, element('span', 'v' + version))
+  repo.append(icon(github), element('span', 'v' + version))
   repo.setAttribute('aria-label', 'GitHub 저장소 열기, v' + version)
   repo.onclick = openRepo
-  footer.append(repo, finish)
+  const themes = element('div', null, 'theme')
+  for (const [value, name, src] of [['light', '라이트 모드', sun], ['dark', '다크 모드', moon]]) {
+    const button = element('button')
+    button.value = value
+    button.setAttribute('aria-label', name)
+    button.onclick = () => setTheme(value)
+    button.append(icon(src))
+    themes.append(button)
+  }
+  footer.append(repo, themes, finish)
   root.append(element('h1', '사용할 도구'), hint, list, footer)
+  applyTheme(document.documentElement.dataset.theme)
   refresh()
 }

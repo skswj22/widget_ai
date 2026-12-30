@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window'
-import { renderSettings } from './settings.js'
+import { applyTheme, renderSettings } from './settings.js'
 import { render } from './view.js'
 
 const root = document.querySelector('#widget')
@@ -21,7 +21,8 @@ function redraw() {
     render(root, current, selected, Math.floor(Date.now() / 1000), select)
   }
   const height = Math.ceil(root.getBoundingClientRect().height)
-  if (height !== window.innerHeight) {
+  // An empty window is not drawn and has no height.
+  if (height && height !== window.innerHeight) {
     getCurrentWindow().setSize(new LogicalSize(454, height)).catch(console.error)
   }
 }
@@ -36,12 +37,16 @@ function openSettings(value) {
   if (picker) return
   picker = value
   selected = null
-  renderSettings(root, picker.tools, async tools => {
-    await invoke('choose_tools', { tools })
-    const latest = await invoke('snapshot')
-    closeSettings()
-    update(latest)
-  }, () => invoke('open_repo').catch(console.error))
+  renderSettings(root, picker, {
+    async done(tools) {
+      await invoke('choose_tools', { tools })
+      const latest = await invoke('snapshot')
+      closeSettings()
+      update(latest)
+    },
+    openRepo: () => invoke('open_repo').catch(console.error),
+    setTheme: theme => invoke('set_theme', { theme }).catch(console.error)
+  })
   redraw()
 }
 
@@ -80,6 +85,10 @@ async function start() {
     } else if (selected) select(null)
     else if (popup) invoke('close_popup').catch(console.error)
   })
+  await listen('theme-changed', event => applyTheme(event.payload))
+  // Nothing may be drawn before this, or a light widget would start out dark.
+  const saved = await invoke('picker')
+  applyTheme(saved.theme)
   await listen('popup-closed', () => { if (popup) closeSettings() })
   await listen('tools-chosen', () => { if (picker) closeSettings() })
   // The plain `listen` would also hear requests meant for the other window.
@@ -87,10 +96,7 @@ async function start() {
   await listen('usage-changed', event => update(event.payload))
   update(await invoke('snapshot'))
   // Only the desktop widget asks on the first run. A hidden popup would stay on the settings.
-  if (!popup) {
-    const value = await invoke('picker')
-    if (value.first) openSettings(value)
-  }
+  if (!popup && saved.first) openSettings(saved)
   setInterval(redraw, 60000)
 }
 

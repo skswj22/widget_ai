@@ -11,6 +11,7 @@ pub fn run() {
             ui::modes::close_popup,
             ui::modes::show_menu,
             ui::modes::open_repo,
+            ui::modes::set_theme,
             ui::setup::picker,
             ui::setup::choose_tools
         ])

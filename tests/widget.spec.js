@@ -71,8 +71,9 @@ test('detail_and_back', async ({ page }) => {
 test.describe('app window', () => {
   const calls = page => page.evaluate(() => window.calls.map(([cmd]) => cmd))
 
-  const picker = first => ({
+  const picker = (first, theme) => ({
     first,
+    theme,
     tools: [
       { tool: 'claude', selected: true, installed: true },
       { tool: 'agy', selected: true, installed: true },
@@ -80,13 +81,15 @@ test.describe('app window', () => {
     ]
   })
 
-  async function open(page, label, first = false) {
-    await page.addInitScript(({ snapshot, label, picker }) => {
+  async function open(page, label, first = false, { theme = 'dark', readings = snapshot.readings, hold = false } = {}) {
+    await page.addInitScript(({ snapshot, label, picker, hold }) => {
       const callbacks = []
       const handlers = {}
       window.calls = []
+      const released = hold && new Promise(resolve => { window.release = resolve })
       // Like Tauri: a listener bound to no window hears events meant for every window.
       window.emit = (event, payload, to = label) => {
+        if (!handlers[event]) return
         const { target, handler } = handlers[event]
         if (target.kind === 'Any' || target.label === to) callbacks[handler]({ event, payload })
       }
@@ -96,11 +99,13 @@ test.describe('app window', () => {
         invoke: async (cmd, args) => {
           window.calls.push([cmd, args])
           if (cmd === 'plugin:event|listen') handlers[args.event] = args
+          if (cmd === 'picker') await released
           return { snapshot, picker }[cmd] ?? null
         }
       }
-    }, { snapshot, label, picker: picker(first) })
+    }, { snapshot: { ...snapshot, readings }, label, picker: picker(first, theme), hold })
     await page.goto('/')
+    if (hold || !readings.length) return
     await expect(page.locator(first && label === 'widget' ? '.tool' : '.card')).toHaveCount(3)
   }
 
@@ -147,7 +152,7 @@ test.describe('app window', () => {
       canvas.drawImage(image, 0, 0)
       const box = part => document.querySelector(part).getBoundingClientRect()
       const middle = ({ top, height }) => top + height / 2
-      return [['.repo img', '.done'], ['.repo span', '.done'], ['.grip', '.tool'], ['.name', '.tool']].map(([part, line]) => {
+      return [['.repo img', '.done'], ['.repo span', '.done'], ['.theme img', '.done'], ['.grip', '.tool'], ['.name', '.tool']].map(([part, line]) => {
         const { left, right, top, bottom } = box(part)
         const [x, y] = [Math.floor(left), Math.floor(top) - 4]
         const [width, height] = [Math.ceil(right) - x, Math.ceil(bottom) + 4 - y]
@@ -156,7 +161,104 @@ test.describe('app window', () => {
         return Math.abs(y + (drawn[0] + drawn.at(-1) + 1) / 2 - middle(box(line)))
       })
     }, shot)
-    expect(off.map(Math.floor), off.join()).toEqual([0, 0, 0, 0])
+    expect(off.map(Math.floor), off.join()).toEqual([0, 0, 0, 0, 0])
+  })
+
+  const theme = page => page.evaluate(() => document.documentElement.dataset.theme)
+
+  test('theme_applies_everywhere', async ({ page }) => {
+    await open(page, 'widget', true, { theme: 'light' })
+    const [light, dark] = ['라이트 모드', '다크 모드'].map(name => page.getByRole('button', { name }))
+    expect(await theme(page)).toBe('light')
+    await expect(light).toHaveAttribute('aria-pressed', 'true')
+    await page.locator('.tool[data-tool=agy]').press('ArrowUp')
+    await dark.click()
+    expect(await page.evaluate(() => window.calls.at(-1))).toEqual(['set_theme', { theme: 'dark' }])
+    await page.evaluate(() => window.emit('theme-changed', 'dark'))
+    expect(await theme(page)).toBe('dark')
+    await expect(dark).toHaveAttribute('aria-pressed', 'true')
+    await expect(light).toHaveAttribute('aria-pressed', 'false')
+    expect(await order(page)).toEqual(['agy', 'claude', 'codex'])
+  })
+
+  test('theme_reaches_popup', async ({ page }) => {
+    await open(page, 'popup')
+    expect(await theme(page)).toBe('dark')
+    await page.evaluate(() => window.emit('theme-changed', 'light'))
+    expect(await theme(page)).toBe('light')
+    await expect(page.locator('main')).toHaveCSS('background-color', 'rgb(242, 242, 247)')
+  })
+
+  test('theme_before_first_paint', async ({ page }) => {
+    await open(page, 'widget', false, { theme: 'light', hold: true })
+    await page.waitForFunction(() => window.calls.some(([cmd]) => cmd === 'picker'))
+    await page.evaluate(snapshot => window.emit('usage-changed', snapshot), snapshot)
+    await expect(page.locator('.card')).toHaveCount(0)
+    await expect(page.locator('main')).toBeHidden()
+    await page.evaluate(() => window.release())
+    await expect(page.locator('.card')).toHaveCount(3)
+    expect(await theme(page)).toBe('light')
+  })
+
+  test('empty_window_keeps_size', async ({ page }) => {
+    await open(page, 'popup', true, { readings: [] })
+    await page.waitForFunction(() => window.calls.some(([cmd]) => cmd === 'snapshot'))
+    await page.evaluate(() => window.emit('usage-changed', { revision: 2, readings: [] }))
+    expect(await calls(page)).not.toContain('plugin:window|set_size')
+  })
+
+  test('light_logos', async ({ page }) => {
+    await open(page, 'widget', false, { theme: 'light' })
+    const filters = () => page.locator('img:not(.theme img)').evaluateAll(all => all.map(img => getComputedStyle(img).filter))
+    const bar = () => page.locator('.card[data-tool=codex] i').first().evaluate(node => getComputedStyle(node).backgroundImage)
+    expect(await filters()).toEqual(['invert(1)', 'none', 'none'])
+    expect(await bar()).toContain('rgb(28, 28, 30) 34%')
+    await page.evaluate(() => window.emit('open-settings'))
+    await expect(page.locator('.tool')).toHaveCount(3)
+    expect(await filters()).toEqual(['none', 'none', 'invert(1)', 'invert(1)'])
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.emit('theme-changed', 'dark'))
+    expect(await filters()).toEqual(['none', 'none', 'none'])
+    expect(await bar()).toContain('rgb(255, 255, 255) 34%')
+  })
+
+  test('themes_readable', async ({ page }) => {
+    await open(page, 'widget')
+    // Every visible text against the nearest painted background, faded parts included.
+    const poor = () => page.evaluate(() => {
+      const numbers = color => color.match(/[\d.]+/g).map(Number)
+      const light = color => color.map(c => c / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+        .reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0)
+      const words = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT)
+      const found = []
+      while (words.nextNode()) {
+        const node = words.currentNode.parentElement
+        if (node.closest('.grip, button:disabled')) continue
+        let [opacity, back] = [1, null]
+        for (let up = node; up; up = up.parentElement) {
+          const style = getComputedStyle(up)
+          const [r, g, b, a = 1] = numbers(style.backgroundColor)
+          if (!back && a) back = [r, g, b]
+          if (!back || up === node) opacity *= style.opacity
+        }
+        const text = numbers(getComputedStyle(node).color).slice(0, 3).map((c, i) => c * opacity + back[i] * (1 - opacity))
+        const [low, high] = [light(text), light(back)].sort((a, b) => a - b)
+        const ratio = (high + .05) / (low + .05)
+        if (ratio < (node.closest('.off') ? 3 : 4.5)) found.push(`${words.currentNode.data} ${ratio.toFixed(2)}`)
+      }
+      return found
+    })
+    for (const name of ['dark', 'light']) {
+      await page.evaluate(name => window.emit('theme-changed', name), name)
+      expect(await theme(page)).toBe(name)
+      expect(await poor(), name + ' summary').toEqual([])
+      await page.getByRole('button', { name: 'Codex 상세 보기' }).click()
+      expect(await poor(), name + ' details').toEqual([])
+      await page.evaluate(() => window.emit('open-settings'))
+      await expect(page.locator('.tool')).toHaveCount(3)
+      expect(await poor(), name + ' settings').toEqual([])
+      await page.keyboard.press('Escape')
+    }
   })
 
   test('hidden_popup_skips_first_run', async ({ page }) => {

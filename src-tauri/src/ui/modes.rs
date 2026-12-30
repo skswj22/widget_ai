@@ -14,6 +14,15 @@ use tauri::{
     tray::TrayIconBuilder,
 };
 
+/// The taskbar widget follows Windows instead.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Modes {
@@ -23,6 +32,7 @@ pub struct Modes {
     pub edges: Edges,
     /// The chosen tools in display order. `None` until the first run is finished.
     pub tools: Option<Vec<Tool>>,
+    pub theme: Theme,
 }
 impl Default for Modes {
     fn default() -> Self {
@@ -32,6 +42,7 @@ impl Default for Modes {
             position: None,
             edges: (None, None),
             tools: None,
+            theme: Theme::Dark,
         }
     }
 }
@@ -277,6 +288,12 @@ fn apply(app: &AppHandle) {
 pub(super) fn change(app: &AppHandle, edit: impl FnOnce(&mut Modes)) {
     app.state::<Shared>().0.lock().unwrap().modes.edit(edit);
     apply(app);
+}
+
+#[tauri::command]
+pub fn set_theme(app: AppHandle, theme: Theme) {
+    app.state::<Shared>().0.lock().unwrap().modes.theme = theme;
+    let _ = app.emit("theme-changed", theme);
 }
 
 fn link_checked(state: io::Result<LinkState>) -> bool {
@@ -665,6 +682,7 @@ mod tests {
             position: Some((-20, 40)),
             edges: (Some(Side::Near), None),
             tools: Some(vec![Tool::Agy, Tool::Codex]),
+            theme: Theme::Light,
         };
         save(&path, &modes).unwrap();
         assert_eq!(load(&path, &limits), modes);
@@ -696,6 +714,7 @@ mod tests {
         fs::write(&path, r#"{"position":[1782,1129],"tools":["codex"]}"#).unwrap();
         let old = load(&path, &limits);
         assert_eq!((old.position, old.edges), (Some((1782, 1129)), FREE));
+        assert_eq!(old.theme, Theme::Dark);
         fs::remove_file(&path).unwrap();
         assert_eq!(load(&path, &limits).tools, None);
         fs::write(&limits, "{}").unwrap();

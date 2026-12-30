@@ -4,7 +4,7 @@ import agy from './logos/agy.svg'
 import './widget.css'
 
 export const tools = {
-  codex: ['Codex', gpt, '#fff'],
+  codex: ['Codex', gpt, 'var(--text)'],
   claude: ['Claude', claude, '#d97757'],
   agy: ['Antigravity', agy, '#4896ff']
 }
