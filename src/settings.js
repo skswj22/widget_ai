@@ -6,8 +6,8 @@ export function renderSettings(root, items, done) {
   root.replaceChildren()
   root.className = 'settings'
   root.onkeydown = null
-  const hint = element('p', '쓰는 도구를 고르고, 끌어서 순서를 정하세요.')
-  hint.append(element('br'), '위의 두 개가 작업표시줄에 나옵니다.')
+  const hint = element('p', '표시할 도구를 선택하고 드래그하여 순서를 지정하십시오.')
+  hint.append(element('br'), '상위 2개 항목이 작업표시줄에 표시됩니다.')
   const list = element('ul')
   const finish = element('button', '완료', 'done')
   const picked = () => [...list.children].filter(row => row.querySelector('input').checked)

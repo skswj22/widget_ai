@@ -383,7 +383,7 @@ pub fn prepare_uninstall(paths: &LinkPaths, reinstalling: bool) -> io::Result<()
     if set_enabled(paths, false)? != LinkState::Off {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Claude 상태줄 연결을 확인해 주세요",
+            "Claude 상태줄 연결을 확인하십시오",
         ));
     }
     if reinstalling && linked {
