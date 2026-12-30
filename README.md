@@ -127,7 +127,7 @@ npx playwright test
 
 ## 문서
 
-- 설계: [전체 구성](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [설치와 Claude 연동](docs/superpowers/specs/2026-12-29-installer-claude-link-design.md), [계정 전환](docs/superpowers/specs/2026-12-29-account-reset-design.md), [도구 고르기](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편](docs/superpowers/specs/2026-12-30-theme-settings-design.md), [Codex 실시간 반영](docs/superpowers/specs/2026-12-30-codex-live-design.md), [agy 바로 조회](docs/superpowers/specs/2026-12-30-agy-live-design.md), [빠른 조회](docs/superpowers/specs/2026-12-30-fast-query-design.md)
+- 설계: [전체 구성](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [설치와 Claude 연동](docs/superpowers/specs/2026-12-29-installer-claude-link-design.md), [계정 전환](docs/superpowers/specs/2026-12-29-account-reset-design.md), [도구 고르기](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편](docs/superpowers/specs/2026-12-30-theme-settings-design.md), [Codex 실시간 반영](docs/superpowers/specs/2026-12-30-codex-live-design.md), [agy 바로 조회](docs/superpowers/specs/2026-12-30-agy-live-design.md), [빠른 조회](docs/superpowers/specs/2026-12-30-fast-query-design.md), [Windows 시작 시 실행](docs/superpowers/specs/2026-12-30-autostart-design.md)
 - [Windows 실기 검증](docs/windows-verification.md)
 - [Claude Code 상태줄 연동](docs/claude-statusline.md)
 
