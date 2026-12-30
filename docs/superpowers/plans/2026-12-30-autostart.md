@@ -77,7 +77,7 @@ assert!(!entry.enabled());
 ```
 
 - [ ] **2단계: 실패 확인.** `cargo test --manifest-path src-tauri/Cargo.toml --release --lib follows_windows` → 실패(`Entry` 구현 없음)
-- [ ] **3단계: 구현.** `RegGetValueW`, `RegSetKeyValueW`, `RegDeleteKeyValueW`를 쓴다. 지울 때 `ERROR_FILE_NOT_FOUND`는 성공으로 본다.
+- [ ] **3단계: 구현.** `RegGetValueW`, `RegSetKeyValueW`, `RegDeleteKeyValueW`를 쓴다. 지울 때 `ERROR_FILE_NOT_FOUND`와 `ERROR_PATH_NOT_FOUND`는 성공으로 본다.
 - [ ] **4단계: 통과 확인.** 같은 명령 → 1개 통과
 - [ ] **5단계: 커밋.** `feat: Windows 시작 항목 등록과 해제 추가`
 
@@ -108,13 +108,17 @@ assert!(!entry.enabled());
 
 **동작:** 이미 쓰고 있는 `WidgetDefaultDirectory`(창을 띄울 때, 제거 화면보다 먼저 실행)에서 `Run` 값을 변수에 읽어 둔다. `NSIS_HOOK_POSTINSTALL`에서 변수가 비어 있지 않으면 `"$INSTDIR\${MAINBINARYNAME}.exe"`를 따옴표째 쓴다. 키 경로는 `WIDGET_RUN_KEY`로 정의하고 `!ifndef`로 감싸 시험에서 바꿀 수 있게 한다.
 
-- [ ] **1단계: 실패하는 시험 작성.** 모의 설치 프로그램에 `/REPLACE` 옵션을 넣는다. `WidgetDefaultDirectory`를 부른 뒤 `Run` 값을 지워 이전 제거 프로그램을 흉내 낸다. 시험 키는 `Software\widget_ai-hooks-<guid>`이고 `finally`에서 지운다.
+**주의:** 실제 `installer.nsi`는 `hooks.nsh`를 불러온 뒤에 `PRODUCTNAME`과 `MAINBINARYNAME`을 정의한다. 훅의 `Function`은 불러오는 순간 컴파일되므로 그 안에서 두 이름을 쓰면 글자 그대로 남는다. 함수에서는 값 이름을 `"widget_ai"`로 직접 적는다. 나중에 펼쳐지는 매크로에서는 두 이름을 써도 된다.
+
+- [ ] **1단계: 시험 순서를 실제와 맞추기.** `tests/hooks.nsi`에서 `!include "${HOOKS}"`를 `PRODUCTNAME`과 `MAINBINARYNAME` 정의보다 앞에 둔다. 함수에서 두 이름을 쓰는 실수를 시험이 잡게 된다.
+- [ ] **2단계: 실패하는 시험 작성.** 모의 설치 프로그램에 `/REPLACE` 옵션을 넣는다. `WidgetDefaultDirectory`를 부른 뒤 `Run` 값을 지워 이전 제거 프로그램을 흉내 낸다. `tests/installer.ps1`은 `makensis`에 `/DWIDGET_RUN_KEY=Software\widget_ai-hooks-<guid>`를 넘기고, 그 키를 `finally`에서 지운다.
   - `replace_keeps_autostart`: `"C:\Old\app.exe"`가 등록된 상태에서 `/S /REPLACE /D=<app>` → 값이 `"<app>\app.exe"`
   - `replace_keeps_autostart_off`: 값이 없는 상태에서 같은 설치 → 값이 없음
-- [ ] **2단계: 실패 확인.** `pwsh -NoProfile -File tests/installer.ps1 -Mode Hooks` → `replace_keeps_autostart 실패`
-- [ ] **3단계: 구현**
-- [ ] **4단계: 통과 확인.** 같은 명령 → 모두 통과
-- [ ] **5단계: 커밋.** `feat: 이전 버전을 제거하고 설치해도 자동 실행 유지`
+  - `silent_update_leaves_autostart`: `"C:\Old\app.exe"`가 등록된 상태에서 `/REPLACE` 없이 `/S /D=<app>` → 값이 그대로임
+- [ ] **3단계: 실패 확인.** `pwsh -NoProfile -File tests/installer.ps1 -Mode Hooks` → `replace_keeps_autostart 실패`
+- [ ] **4단계: 구현**
+- [ ] **5단계: 통과 확인.** 같은 명령 → 모두 통과
+- [ ] **6단계: 커밋.** `feat: 이전 버전을 제거하고 설치해도 자동 실행 유지`
 
 ### 작업 4: 문서, 버전, 실제 확인
 
@@ -125,7 +129,9 @@ assert!(!entry.enabled());
 - [ ] **2단계:** 버전을 1.9.0으로 올리고 전체 검사(fmt, clippy, cargo test, Playwright, Hooks, 설치 파일 빌드, Staged)를 통과시킨다.
 - [ ] **3단계:** Windows Sandbox에서 만든 설치 파일로 확인한다. 이 PC의 설치와 레지스트리는 건드리지 않는다.
   - 설치하고 실제 스위치를 눌러 `Run` 값이 생기는지
-  - Sandbox를 다시 시작한 뒤 위젯이 저절로 켜지는지
+  - 등록된 명령을 그대로 실행하면 위젯이 켜지는지
+  - Sandbox 안에서 다시 시작한 뒤 위젯이 저절로 켜지는지. 다시 시작이 되지 않으면 이 항목은 확인하지 못했다고 문서와 보고에 적는다.
   - `/S /NS /R`로 다시 설치해도 값이 남는지
+  - 실제 설치 파일로 이전 버전을 먼저 제거하고 설치해도 값이 남는지. 모의 설치 프로그램으로는 실제 순서를 다 확인할 수 없다.
   - 제거하면 값이 사라지는지
 - [ ] **4단계: 커밋.** `docs: 자동 실행 안내를 설정 스위치로 변경`, `chore: 버전을 1.9.0으로 올림`
