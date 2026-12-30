@@ -34,10 +34,10 @@
 **파일:** `src-tauri/src/usage/refresh.rs`, `src-tauri/src/usage/providers/{mod,claude}.rs`, `src-tauri/src/lib.rs`(시험은 각 파일 안)
 
 **주고받는 것:**
-- `claude::may_retry(next: i64, now: i64) -> bool`: 쉬는 중이고 실패한 지 60초가 지났는지
-- `claude::retry() -> bool`: `may_retry`이면 `NEXT`를 0으로 바꾸고 `true`. `providers`에서 `retry_claude`로 내보낸다.
+- `claude::pause(next: i64, now: i64) -> Pause`: `None`(쉬지 않음), `Ended`(실패한 지 60초가 지나 끝내도 됨), `Holding`(더 쉬어야 함)
+- `claude::end_pause() -> Pause`: `Ended`이면 `NEXT`를 0으로 바꾼다. `providers`에서 `Pause`와 함께 내보낸다.
 - `RefreshState.rounds: [Round; 3]`, `Round { started: Option<Instant>, running: bool, done: u64 }`
-- `RefreshState::ask(&mut self, now: Instant, retry_claude: bool) -> Vec<(Tool, u64)>`: 필요한 스레드를 깨우고, 기다릴 도구와 그 도구가 도달할 `done` 값을 돌려준다.
+- `RefreshState::ask(&mut self, now: Instant, claude: Pause) -> Vec<(Tool, u64)>`: 필요한 스레드를 깨우고, 기다릴 도구와 그 도구가 도달할 `done` 값을 돌려준다.
 - `RefreshState::waiting(&self, waits: &[(Tool, u64)]) -> bool`: 선택된 도구 가운데 아직 끝나지 않은 것이 있는지
 - 명령 `refresh`: `#[tauri::command(async)]`. `ask`한 뒤 `waiting`이 `false`가 될 때까지 0.1초마다 본다.
 
@@ -45,17 +45,18 @@
 
 ```rust
 // claude.rs: retry_after_failure (실패 시각 1000, NEXT 1300)
-assert!(!may_retry(1300, 1059));
-assert!(may_retry(1300, 1060));
-assert!(!may_retry(1300, 1300)); // 이미 풀림
-assert!(!may_retry(0, 1060));
-assert!(!may_retry(i64::MAX, 1060));
+assert_eq!(pause(1300, 1059), Pause::Holding);
+assert_eq!(pause(1300, 1060), Pause::Ended);
+assert_eq!(pause(1300, 1300), Pause::None);
+assert_eq!(pause(0, 1060), Pause::None);
+assert_eq!(pause(i64::MAX, 1060), Pause::Holding);
 
 // refresh.rs: refresh_asks_idle_tools (workers에는 현재 스레드를 넣는다)
 // 모두 쉬는 중이고 시작한 지 15초 → 세 도구 모두 (tool, done + 1), running = true
 // 바로 다시 ask → 같은 목록, 이미 조회하는 중이라 park 토큰을 새로 남기지 않는다
 // Codex만 끝나고 14초 → Codex가 목록에 없다
-// Claude가 끝나고 14초, retry_claude = true → Claude가 목록에 있다
+// Claude가 끝나고 14초, Pause::Ended → Claude가 목록에 있다
+// Claude가 끝나고 15초, Pause::Holding → Claude가 목록에 없다
 // 선택하지 않은 도구 → 목록에 없다
 
 // refresh.rs: refresh_ends

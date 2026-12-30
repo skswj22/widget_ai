@@ -9,6 +9,7 @@ pub fn run() {
         .manage(ui::modes::Shared::load())
         .invoke_handler(tauri::generate_handler![
             usage::refresh::snapshot,
+            usage::refresh::refresh,
             ui::modes::close_popup,
             ui::modes::menu,
             ui::modes::open_repo,

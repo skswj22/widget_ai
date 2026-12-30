@@ -14,6 +14,35 @@ use std::{
 const RETRY: i64 = 300;
 static NEXT: AtomicI64 = AtomicI64::new(0);
 
+/// The wait after a failure, as the refresh button sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Pause {
+    None,
+    Ended,
+    Holding,
+}
+
+fn pause(next: i64, now: i64) -> Pause {
+    if next <= now {
+        Pause::None
+    } else if next - now <= RETRY - 60 {
+        Pause::Ended
+    } else {
+        Pause::Holding
+    }
+}
+
+/// Lets the next query ask again, at the earliest a minute after the failure. That is no more
+/// often than usual.
+pub(crate) fn end_pause() -> Pause {
+    let next = NEXT.load(Ordering::Relaxed);
+    let found = pause(next, chrono::Utc::now().timestamp());
+    if found == Pause::Ended {
+        let _ = NEXT.compare_exchange(next, 0, Ordering::Relaxed, Ordering::Relaxed);
+    }
+    found
+}
+
 pub(super) fn identity(data: &Value) -> Option<Identity> {
     if data["loggedIn"] != true {
         return None;
@@ -110,5 +139,19 @@ fn reset_time(text: &str, now: i64) -> Option<i64> {
             .filter(|t| *t > now)
             .or_else(|| stamp(day(&(today.year() + 1).to_string())?)),
         _ => None,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn retry_after_failure() {
+        // It failed at 1000.
+        assert_eq!(pause(1300, 1059), Pause::Holding);
+        assert_eq!(pause(1300, 1060), Pause::Ended);
+        assert_eq!(pause(1300, 1300), Pause::None);
+        assert_eq!(pause(0, 1060), Pause::None);
+        // It once spent usage and must never be asked again.
+        assert_eq!(pause(i64::MAX, 1060), Pause::Holding);
     }
 }

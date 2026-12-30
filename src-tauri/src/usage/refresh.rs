@@ -2,7 +2,7 @@
 use crate::usage::model::Limit;
 use crate::usage::{
     model::{Reading, Tool},
-    providers,
+    providers::{self, Pause},
     tokens::TokenIndex,
 };
 use serde::Serialize;
@@ -40,10 +40,19 @@ pub struct RefreshState {
     snapshot: Snapshot,
     tools: Vec<Tool>,
     workers: Vec<(Tool, Thread)>,
+    rounds: [Round; 3],
     generations: [u64; 3],
     accounts: [Option<u64>; 3],
     changed_at: [i64; 3],
     live: LiveOrder,
+}
+
+/// The queries of one tool.
+#[derive(Clone, Copy, Default)]
+struct Round {
+    started: Option<Instant>,
+    running: bool,
+    done: u64,
 }
 
 #[derive(Default)]
@@ -61,6 +70,7 @@ impl Default for RefreshState {
             },
             tools: Tool::ALL.to_vec(),
             workers: Vec::new(),
+            rounds: Default::default(),
             generations: [0; 3],
             accounts: [None; 3],
             changed_at: [0; 3],
@@ -79,6 +89,36 @@ impl RefreshState {
         self.snapshot.readings[i] = reading;
         self.snapshot.revision += 1;
         true
+    }
+
+    /// Starts a query of every chosen tool that is idle and was not asked just now. Returns what
+    /// to wait for: a tool and how many queries it will have finished by then.
+    fn ask(&mut self, now: Instant, claude: Pause) -> Vec<(Tool, u64)> {
+        let mut waits = Vec::new();
+        for (tool, worker) in &self.workers {
+            let round = &mut self.rounds[index(*tool)];
+            let mut idle = round.started.is_none_or(|t| now.duration_since(t) >= GAP);
+            if *tool == Tool::Claude {
+                // While it pauses, a query starts but never reaches the service.
+                idle = claude == Pause::Ended || (idle && claude == Pause::None);
+            }
+            if !self.tools.contains(tool) || !(round.running || idle) {
+                continue;
+            }
+            if !round.running {
+                // Set here already, so that a second press does not wake it again.
+                round.running = true;
+                worker.unpark();
+            }
+            waits.push((*tool, round.done + 1));
+        }
+        waits
+    }
+
+    fn waiting(&self, waits: &[(Tool, u64)]) -> bool {
+        waits
+            .iter()
+            .any(|(tool, done)| self.tools.contains(tool) && self.rounds[index(*tool)].done < *done)
     }
 
     /// What the windows show: the chosen tools in the chosen order.
@@ -253,7 +293,19 @@ fn root(tool: Tool) -> Option<PathBuf> {
         .or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(folder)))
 }
 
+/// Answers when every query it started or found running is done.
+#[tauri::command(async)]
+pub fn refresh(state: State<'_, Shared>) {
+    let claude = providers::end_pause();
+    let waits = state.lock().unwrap().ask(Instant::now(), claude);
+    while state.lock().unwrap().waiting(&waits) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 const INTERVAL: Duration = Duration::from_secs(60);
+/// Pressing the refresh button again and again must not flood the services.
+const GAP: Duration = Duration::from_secs(15);
 
 pub fn start(app: &AppHandle) {
     let shared = app.state::<Shared>().inner().clone();
@@ -270,8 +322,13 @@ pub fn start(app: &AppHandle) {
                 let started = Instant::now();
                 generation += 1;
                 let now = chrono::Local::now();
-                if tool == Tool::Codex {
-                    state.lock().unwrap().live.started = now.timestamp_millis();
+                {
+                    let mut guard = state.lock().unwrap();
+                    let round = &mut guard.rounds[index(tool)];
+                    (round.started, round.running) = (Some(started), true);
+                    if tool == Tool::Codex {
+                        guard.live.started = now.timestamp_millis();
+                    }
                 }
                 let (mut reading, account) =
                     providers::collect_with_identity(tool, now.timestamp());
@@ -295,6 +352,9 @@ pub fn start(app: &AppHandle) {
                         publish(&handle, &guard)
                     }
                 }
+                let round = &mut guard.rounds[index(tool)];
+                round.running = false;
+                round.done += 1;
                 drop(guard);
                 std::thread::park_timeout(INTERVAL.saturating_sub(started.elapsed()));
             }
@@ -434,6 +494,67 @@ mod tests {
         state.change_account(Tool::Claude, Some(1));
         assert!(state.change_account(Tool::Claude, Some(2)));
         assert!(state.snapshot.readings[1].five.is_none());
+    }
+    fn with_workers() -> RefreshState {
+        RefreshState {
+            workers: Tool::ALL
+                .map(|tool| (tool, std::thread::current()))
+                .to_vec(),
+            ..Default::default()
+        }
+    }
+    /// Whether a query was asked for since the last call.
+    fn woken() -> bool {
+        let start = Instant::now();
+        std::thread::park_timeout(Duration::from_millis(200));
+        start.elapsed() < Duration::from_millis(150)
+    }
+    #[test]
+    fn refresh_asks_idle_tools() {
+        let mut state = with_workers();
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        for round in &mut state.rounds {
+            (round.started, round.done) = (Some(start), 4);
+        }
+        assert!(state.ask(after(14), Pause::None).is_empty());
+        assert!(!woken());
+        let all = Tool::ALL.map(|tool| (tool, 5)).to_vec();
+        assert_eq!(state.ask(after(15), Pause::None), all);
+        assert!(woken());
+        // A running query is only waited for. Waking it would ask twice.
+        assert_eq!(state.ask(after(16), Pause::None), all);
+        assert!(!woken());
+
+        // Claude skipped the service in its last round, so its start does not count.
+        for round in &mut state.rounds {
+            round.running = false;
+        }
+        assert_eq!(state.ask(after(14), Pause::Ended), [(Tool::Claude, 5)]);
+        state.rounds[1].running = false;
+        let others = [(Tool::Codex, 5), (Tool::Agy, 5)];
+        assert_eq!(state.ask(after(60), Pause::Holding), others);
+
+        state.rounds = Default::default();
+        state.select(vec![Tool::Agy]);
+        assert_eq!(state.ask(start, Pause::None), [(Tool::Agy, 1)]);
+    }
+    #[test]
+    fn refresh_ends() {
+        let mut state = with_workers();
+        let waits = state.ask(Instant::now(), Pause::None);
+        assert!(state.waiting(&waits));
+        (state.rounds[0].done, state.rounds[1].done) = (1, 1);
+        assert!(state.waiting(&waits));
+        // The next query of a finished tool does not matter.
+        state.rounds[0].running = true;
+        // Neither does a tool that is no longer shown.
+        state.select(vec![Tool::Codex, Tool::Claude]);
+        assert!(!state.waiting(&waits));
+        state.select(Tool::ALL.to_vec());
+        state.rounds[2].done = 1;
+        assert!(!state.waiting(&waits));
+        assert!(!state.waiting(&[]));
     }
 }
 #[cfg(test)]

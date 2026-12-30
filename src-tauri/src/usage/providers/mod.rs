@@ -3,6 +3,7 @@ mod claude;
 pub(crate) mod codex;
 use crate::usage::model::{Limit, Reading, Tool, mask_email};
 use chrono::{DateTime, FixedOffset};
+pub(crate) use claude::{Pause, end_pause};
 use serde_json::Value;
 use std::{
     ffi::OsStr,
