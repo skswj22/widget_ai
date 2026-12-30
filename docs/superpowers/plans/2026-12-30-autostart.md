@@ -28,7 +28,7 @@
 
 ---
 
-### 작업 1: 등록 상태 읽고 쓰기
+### Task 1: 등록 상태 읽고 쓰기
 
 **파일:**
 - 생성: `src-tauri/src/ui/autostart.rs`(시험 포함)
@@ -81,7 +81,7 @@ assert!(!entry.enabled());
 - [ ] **4단계: 통과 확인.** 같은 명령 → 1개 통과
 - [ ] **5단계: 커밋.** `feat: Windows 시작 항목 등록과 해제 추가`
 
-### 작업 2: 설정 화면 스위치
+### Task 2: 설정 화면 스위치
 
 **파일:**
 - 수정: `src/settings.js`, `src/main.js`
@@ -100,7 +100,7 @@ assert!(!entry.enabled());
 - [ ] **4단계: 통과 확인.** `npx playwright test` → 34개 통과. 설정 화면을 라이트와 다크로 찍어 두 카드의 높이와 간격, 스위치 위치가 같은지 본다.
 - [ ] **5단계: 커밋.** `feat: 설정에 Windows 시작 시 실행 스위치 추가`
 
-### 작업 3: 이전 버전을 먼저 제거하는 설치
+### Task 3: 이전 버전을 먼저 제거하는 설치
 
 **파일:**
 - 수정: `src-tauri/installer/hooks.nsh`
@@ -120,7 +120,7 @@ assert!(!entry.enabled());
 - [ ] **5단계: 통과 확인.** 같은 명령 → 모두 통과
 - [ ] **6단계: 커밋.** `feat: 이전 버전을 제거하고 설치해도 자동 실행 유지`
 
-### 작업 4: 문서, 버전, 실제 확인
+### Task 4: 문서, 버전, 실제 확인
 
 **파일:**
 - 수정: `README.md`(자동 실행, 직접 업데이트), `docs/windows-verification.md`(시험 수와 확인 내용), `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`(1.9.0)
