@@ -13,7 +13,7 @@ Windows 11 Pro(빌드 26300), 2560×1440 모니터 1대, 배율 100%. Codex 0.18
 | `cargo fmt --check` | 통과 |
 | `cargo clippy --all-targets -- -D warnings` | 통과 |
 | `cargo test` | 96개 통과(1.4.0) |
-| `npx playwright test` | 23개 통과(1.4.0) |
+| `npx playwright test` | 27개 통과(1.4.0) |
 | `npm run tauri build` | `widget_ai.exe`와 `widget-statusline.exe` 생성 |
 
 ## 원본과 값 대조
