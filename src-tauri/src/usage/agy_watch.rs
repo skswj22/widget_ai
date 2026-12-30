@@ -97,7 +97,7 @@ impl Scanner {
                     .join(".system_generated")
                     .join("logs")
                     .join("transcript.jsonl");
-                if self.tracker.initialized && !self.tracker.known.contains_key(&transcript) {
+                if self.tracker.initialized && !self.all.contains(&transcript) {
                     fresh.push(transcript.clone());
                 }
                 paths.push(transcript);
@@ -132,17 +132,23 @@ impl Scanner {
             self.seed(root, now);
             return false;
         }
-        if self
+        let fresh = if self
             .last_discover
             .is_none_or(|t| now.duration_since(t) >= DISCOVER)
         {
-            for path in self.discover(root) {
-                self.promote(path);
-            }
             self.last_discover = Some(now);
-        }
+            self.discover(root)
+        } else {
+            Vec::new()
+        };
 
         let mut batch = self.hot.clone();
+        for path in fresh {
+            if batch.len() < HOT_LIMIT + SWEEP_LIMIT && !batch.contains(&path) {
+                batch.push(path);
+            }
+        }
+
         let total = self.all.len();
         if total > 0 {
             let limit = (HOT_LIMIT + SWEEP_LIMIT).min(total);
@@ -314,5 +320,70 @@ mod tests {
         let _fresh = write_transcript("new-conv", "hello\n");
         assert!(scanner.poll(dir.path(), at(6)));
         assert!(!scanner.poll(dir.path(), at(7)));
+    }
+
+    #[test]
+    fn empty_folders_do_not_evict_active_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..20 {
+            let logs = dir
+                .path()
+                .join(format!("c{i:02}"))
+                .join(".system_generated")
+                .join("logs");
+            fs::create_dir_all(logs).unwrap();
+        }
+        let mut active = PathBuf::new();
+        for i in 20..60 {
+            let p = dir
+                .path()
+                .join(format!("c{i:02}"))
+                .join(".system_generated")
+                .join("logs")
+                .join("transcript.jsonl");
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, "init\n").unwrap();
+            if i == 59 {
+                active = p;
+            }
+        }
+        let mut scanner = Scanner::default();
+        assert!(!scanner.poll(dir.path(), at(0)));
+
+        let mut seen = false;
+        let mut content = String::from("init\n");
+        for t in 1..=39 {
+            content.push_str("line\n");
+            fs::write(&active, &content).unwrap();
+            let grew = scanner.poll(dir.path(), at(t));
+            if seen {
+                assert!(grew, "active conversation was evicted at t={t}");
+            } else if grew {
+                seen = true;
+            }
+        }
+        assert!(seen, "active conversation was never detected");
+        // Empty folders must never enter the hot list.
+        assert_eq!(scanner.hot, vec![active]);
+
+        // If an empty folder later gets a transcript, it is detected as a new conversation.
+        let late = dir
+            .path()
+            .join("c00")
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        fs::write(&late, "first\n").unwrap();
+        let mut found_late = false;
+        for t in 40..=48 {
+            if scanner.poll(dir.path(), at(t)) {
+                found_late = true;
+                break;
+            }
+        }
+        assert!(
+            found_late,
+            "late transcript in empty folder was not detected"
+        );
     }
 }
