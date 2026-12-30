@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 
 const now = 1798510000
 const limit = (used, seconds = 16320) => ({ used, reset_at: now + seconds })
@@ -121,6 +122,8 @@ test.describe('app window', () => {
     await expect(page.getByRole('checkbox', { name: 'Claude' })).toBeChecked()
     await expect(page.getByRole('checkbox', { name: 'Codex' })).not.toBeChecked()
     await expect(page.locator('.tool')).toContainText(['Claude', 'Antigravity', '설치되지 않음'])
+    const { version } = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))
+    await expect(page.locator('footer')).toContainText('v' + version)
     await page.keyboard.press('Escape')
     await expect(page.locator('.tool')).toHaveCount(3)
     await page.getByRole('button', { name: '완료' }).click()

@@ -1,3 +1,4 @@
+import { version } from '../package.json'
 import { element, logo, tools } from './view.js'
 
 /** Lets the user pick tools and put them in order. `done` gets the picked ones from top to bottom. */
@@ -74,6 +75,8 @@ export function renderSettings(root, items, done) {
     list.append(row)
   }
   finish.onclick = () => done(picked().map(row => row.dataset.tool))
-  root.append(element('h1', '사용할 도구'), hint, list, finish)
+  const footer = element('footer')
+  footer.append(element('small', 'v' + version), finish)
+  root.append(element('h1', '사용할 도구'), hint, list, footer)
   refresh()
 }
