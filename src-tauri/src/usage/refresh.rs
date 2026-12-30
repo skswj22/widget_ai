@@ -229,7 +229,7 @@ fn root(tool: Tool) -> Option<PathBuf> {
     let (key, folder) = match tool {
         Tool::Codex => ("CODEX_HOME", ".codex"),
         Tool::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
-        Tool::Agy => return None,
+        Tool::Agy => return super::agy_watch::brain_dir(),
     };
     std::env::var_os(key)
         .map(PathBuf::from)

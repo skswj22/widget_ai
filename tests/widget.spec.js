@@ -8,7 +8,7 @@ const snapshot = {
   readings: [
     { tool: 'codex', email: 'abc***@example.com', plan: 'Plus', five: limit(34), week: limit(18, 273600), tokens: { today: 12345678, week: 87654321 } },
     { tool: 'claude', email: 'def***@example.com', plan: 'Team', five: limit(0), week: null, tokens: { today: 45678, week: 76543210 } },
-    { tool: 'agy', email: 'ghi***@example.com', five: limit(99.6), week: limit(0.4) }
+    { tool: 'agy', email: 'ghi***@example.com', five: limit(99.6), week: limit(0.4), tokens: { today: 3456789, week: 23456789 } }
   ]
 }
 
@@ -63,7 +63,7 @@ test('detail_and_back', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Codex 상세 보기' })).toBeFocused()
   await page.getByRole('button', { name: 'Antigravity 상세 보기' }).press('Enter')
   await expect(page.locator('header em')).toHaveCount(0)
-  await expect(page.locator('.tokens')).toHaveCount(0)
+  await expect(page.locator('.tokens .row')).toHaveText(['오늘3,456,789', '주간23,456,789'])
   await page.getByRole('button', { name: '뒤로' }).click()
   await expect(page.locator('.card')).toHaveCount(3)
 })

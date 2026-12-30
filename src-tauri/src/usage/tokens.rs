@@ -24,6 +24,10 @@ struct FileUsage {
     messages: HashMap<String, (i64, NaiveDate, u64)>,
 }
 
+fn sum(usage: &Value, keys: &[&str]) -> u64 {
+    keys.iter().filter_map(|key| usage[*key].as_u64()).sum()
+}
+
 impl FileUsage {
     fn update(&mut self, tool: Tool, path: &Path, since: NaiveDate) -> std::io::Result<()> {
         let file = fs::File::open(path)?;
@@ -49,10 +53,10 @@ impl FileUsage {
                 break;
             }
             self.offset += line.len() as u64;
-            let needle = if tool == Tool::Codex {
-                b"\"total_token_usage\"".as_slice()
-            } else {
-                b"\"usage\"".as_slice()
+            let needle = match tool {
+                Tool::Codex => b"\"total_token_usage\"".as_slice(),
+                Tool::Claude => b"\"usage\"".as_slice(),
+                Tool::Agy => b"\"input_tokens\"".as_slice(),
             };
             if memchr::memmem::find(&line, needle).is_none() {
                 continue;
@@ -60,10 +64,7 @@ impl FileUsage {
             let Ok(event) = serde_json::from_slice::<Value>(&line) else {
                 continue;
             };
-            let Some(time) = event["timestamp"]
-                .as_str()
-                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-            else {
+            let Some(time) = crate::usage::providers::event_time(&event) else {
                 continue;
             };
             let date = time.with_timezone(&Local).date_naive();
@@ -81,6 +82,14 @@ impl FileUsage {
                 if date >= since {
                     *self.days.entry(date).or_default() += delta;
                 }
+            } else if tool == Tool::Agy {
+                // Each call is one line and never repeats.
+                if date >= since {
+                    *self.days.entry(date).or_default() += sum(
+                        &event,
+                        &["input_tokens", "cache_read_tokens", "output_tokens"],
+                    );
+                }
             } else if date >= since && event["type"] == "assistant" {
                 let msg = &event["message"];
                 let usage = &msg["usage"];
@@ -90,15 +99,15 @@ impl FileUsage {
                 if !usage.is_object() {
                     continue;
                 }
-                let tokens = [
-                    "input_tokens",
-                    "cache_creation_input_tokens",
-                    "cache_read_input_tokens",
-                    "output_tokens",
-                ]
-                .iter()
-                .map(|key| usage[*key].as_u64().unwrap_or(0))
-                .sum();
+                let tokens = sum(
+                    usage,
+                    &[
+                        "input_tokens",
+                        "cache_creation_input_tokens",
+                        "cache_read_input_tokens",
+                        "output_tokens",
+                    ],
+                );
                 let stamp = time.timestamp_millis();
                 if self.messages.get(id).is_none_or(|m| stamp >= m.0) {
                     self.messages.insert(id.to_owned(), (stamp, date, tokens));
@@ -117,13 +126,17 @@ impl TokenIndex {
         let dirs = match tool {
             Tool::Codex => &["sessions", "archived_sessions"][..],
             Tool::Claude => &["projects"][..],
-            Tool::Agy => return None,
+            Tool::Agy => &[],
         };
         let today = now.date_naive();
         let first = today.checked_sub_days(Days::new(6))?;
         let mut files = Vec::new();
         for dir in dirs {
             crate::usage::providers::jsonl_files(&root.join(dir), &mut files);
+        }
+        if tool == Tool::Agy {
+            files = crate::usage::agy_watch::transcripts(root).ok()?;
+            files.retain(|path| path.is_file());
         }
         if files.is_empty() {
             return None;
@@ -242,6 +255,49 @@ mod tests {
                 })
             );
         });
+    }
+
+    #[test]
+    fn agy_calls_by_local_day() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |chat: &str, name: &str, lines: &[String]| {
+            let logs = root.path().join(chat).join(".system_generated/logs");
+            fs::create_dir_all(logs.join(name).parent().unwrap()).unwrap();
+            fs::write(logs.join(name), lines.join("\n") + "\n").unwrap();
+        };
+        let call = |time: &str, input: u64| {
+            serde_json::json!({"type":"PLANNER_RESPONSE","created_at":time,"input_tokens":input,"output_tokens":20,"cache_read_tokens":300}).to_string()
+        };
+        let text = r#"{"type":"USER_INPUT","created_at":"2026-12-29T01:00:00Z","content":"\"input_tokens\": 5"}"#;
+        let now = Local.with_ymd_and_hms(2026, 12, 29, 12, 0, 0).unwrap();
+        let utc = |day: u32, hour: u32| {
+            Local
+                .with_ymd_and_hms(2026, 12, day, hour, 0, 0)
+                .unwrap()
+                .to_utc()
+                .to_rfc3339()
+        };
+        let first = [
+            call(&utc(22, 23), 1),
+            call(&utc(23, 0), 2),
+            text.into(),
+            call(&utc(29, 0), 3),
+        ];
+        write("a", "transcript.jsonl", &first);
+        write("b", "transcript.jsonl", &[call(&utc(29, 11), 4)]);
+        // The same calls again, only longer. They must not count twice.
+        write("a", "transcript_full.jsonl", &first);
+        write("a", "chunks/transcript/00000000.jsonl", &first);
+        let mut index = TokenIndex::default();
+        for _ in 0..2 {
+            assert_eq!(
+                index.read(Tool::Agy, root.path(), now),
+                Some(Daily {
+                    today: 647,
+                    week: 969
+                })
+            );
+        }
     }
 
     #[test]

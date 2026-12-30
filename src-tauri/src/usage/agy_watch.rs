@@ -85,27 +85,14 @@ struct Scanner {
 
 impl Scanner {
     fn discover(&mut self, root: &Path) -> Vec<PathBuf> {
-        let Ok(entries) = fs::read_dir(root) else {
+        let Ok(paths) = transcripts(root) else {
             self.all.clear();
             self.hot.clear();
             self.pending.clear();
             return Vec::new();
         };
-        let mut paths = Vec::new();
-        let mut fresh = Vec::new();
-        for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                let transcript = entry
-                    .path()
-                    .join(".system_generated")
-                    .join("logs")
-                    .join("transcript.jsonl");
-                if self.tracker.initialized && !self.all.contains(&transcript) {
-                    fresh.push(transcript.clone());
-                }
-                paths.push(transcript);
-            }
-        }
+        let mut fresh = paths.clone();
+        fresh.retain(|path| self.tracker.initialized && !self.all.contains(path));
         self.all = paths;
         self.hot.retain(|p| self.all.contains(p));
         self.pending.retain(|p| self.all.contains(p));
@@ -197,7 +184,16 @@ fn file_len(path: &Path) -> Option<u64> {
     fs::File::open(path).ok()?.metadata().ok().map(|m| m.len())
 }
 
-fn brain_dir() -> Option<PathBuf> {
+/// Where a conversation keeps its log. The other logs next to it repeat the same steps.
+pub(super) fn transcripts(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    Ok(fs::read_dir(root)?
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|entry| entry.path().join(".system_generated/logs/transcript.jsonl"))
+        .collect())
+}
+
+pub(super) fn brain_dir() -> Option<PathBuf> {
     Some(
         PathBuf::from(std::env::var_os("USERPROFILE")?)
             .join(".gemini")

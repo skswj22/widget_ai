@@ -166,6 +166,12 @@ pub(crate) fn jsonl_files(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
+/// agy has its own name for it.
+pub(crate) fn event_time(event: &Value) -> Option<DateTime<FixedOffset>> {
+    let time = event["timestamp"].as_str();
+    DateTime::parse_from_rfc3339(time.or_else(|| event["created_at"].as_str())?).ok()
+}
+
 /// Time of the last record in a session file. The modified time is no substitute: Windows leaves
 /// it stale for as long as the session keeps the file open.
 pub(crate) fn last_event(path: &Path) -> Option<DateTime<FixedOffset>> {
@@ -182,7 +188,7 @@ pub(crate) fn last_event(path: &Path) -> Option<DateTime<FixedOffset>> {
             .ok()?;
         let found = tail.rsplit(|byte| *byte == b'\n').find_map(|line| {
             let event: Value = serde_json::from_slice(line).ok()?;
-            DateTime::parse_from_rfc3339(event["timestamp"].as_str()?).ok()
+            event_time(&event)
         });
         if found.is_some() || start == 0 {
             return found;
