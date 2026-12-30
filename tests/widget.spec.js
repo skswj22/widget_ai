@@ -71,10 +71,11 @@ test('detail_and_back', async ({ page }) => {
 test.describe('app window', () => {
   const calls = page => page.evaluate(() => window.calls.map(([cmd]) => cmd))
 
-  const picker = (first, theme, fast) => ({
+  const picker = (first, theme, fast, autostart) => ({
     first,
     theme,
     fast,
+    autostart,
     desktop: true,
     taskbar: true,
     pinned: false,
@@ -85,7 +86,7 @@ test.describe('app window', () => {
     ]
   })
 
-  async function open(page, label, first = false, { theme = 'dark', fast = false, update = null, readings = snapshot.readings, hold = false } = {}) {
+  async function open(page, label, first = false, { theme = 'dark', fast = false, autostart = false, update = null, readings = snapshot.readings, hold = false } = {}) {
     await page.addInitScript(({ snapshot, label, picker, hold }) => {
       const callbacks = []
       const handlers = {}
@@ -104,11 +105,11 @@ test.describe('app window', () => {
           window.calls.push([cmd, args])
           if (cmd === 'plugin:event|listen') handlers[args.event] = args
           if (cmd === 'picker') await released
-          if (['set_fast', 'check_update', 'install_update'].includes(cmd)) return new Promise((resolve, reject) => { [window.answer, window.refuse] = [resolve, reject] })
+          if (['set_fast', 'set_autostart', 'check_update', 'install_update'].includes(cmd)) return new Promise((resolve, reject) => { [window.answer, window.refuse] = [resolve, reject] })
           return { snapshot, picker }[cmd] ?? null
         }
       }
-    }, { snapshot: { ...snapshot, readings }, label, picker: { ...picker(first, theme, fast), update }, hold })
+    }, { snapshot: { ...snapshot, readings }, label, picker: { ...picker(first, theme, fast, autostart), update }, hold })
     await page.goto('/')
     if (hold || !readings.length) return
     await expect(page.locator(first && label === 'widget' ? '.tool' : '.card')).toHaveCount(3)
@@ -356,6 +357,49 @@ test.describe('app window', () => {
   test('fast_waits_for_first_run', async ({ page }) => {
     await open(page, 'widget', true)
     await expect(fast(page)).toBeDisabled()
+  })
+
+  const autostart = page => page.getByRole('switch', { name: 'Windows 시작 시 실행' })
+  const registered = page => page.evaluate(() => window.calls.filter(([cmd]) => cmd === 'set_autostart').map(([, args]) => args.enabled))
+
+  test('autostart_switch', async ({ page }) => {
+    await open(page, 'widget', false, { autostart: true })
+    await page.evaluate(() => window.emit('open-settings'))
+    await expect(autostart(page)).toBeChecked()
+    await expect(fast(page)).not.toBeChecked()
+    await expect(autostart(page)).toHaveAccessibleDescription('로그인하면 위젯이 자동으로 켜집니다.')
+    await page.locator('.tool[data-tool=agy]').press('ArrowUp')
+    await autostart(page).click()
+    await expect(autostart(page)).toBeDisabled()
+    await autostart(page).click({ force: true })
+    expect(await registered(page)).toEqual([false])
+    await page.evaluate(() => window.answer(false))
+    await expect(autostart(page)).toBeEnabled()
+    await expect(autostart(page)).not.toBeChecked()
+    expect(await order(page)).toEqual(['agy', 'claude', 'codex'])
+    expect(await switched(page)).toEqual([])
+  })
+
+  // Windows may refuse, for example on a managed PC.
+  test('autostart_shows_real_state', async ({ page }) => {
+    await open(page, 'widget')
+    await page.evaluate(() => window.emit('open-settings'))
+    for (const settle of [() => window.answer(false), () => window.refuse('failed')]) {
+      await autostart(page).click()
+      await expect(autostart(page)).toBeDisabled()
+      await page.evaluate(settle)
+      await expect(autostart(page)).toBeEnabled()
+      await expect(autostart(page)).not.toBeChecked()
+    }
+    expect(await registered(page)).toEqual([true, true])
+    await autostart(page).click()
+    await page.evaluate(() => window.answer(true))
+    await expect(autostart(page)).toBeChecked()
+  })
+
+  test('autostart_works_on_first_run', async ({ page }) => {
+    await open(page, 'widget', true)
+    await expect(autostart(page)).toBeEnabled()
   })
 
   test('hidden_popup_skips_first_run', async ({ page }) => {

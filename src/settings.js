@@ -18,7 +18,7 @@ function icon(src) {
 }
 
 /** Lets the user pick tools and put them in order. `done` gets the picked ones from top to bottom. Returns what shows a newer version. */
-export function renderSettings(root, picker, { done, openRepo, setTheme, setFast, checkUpdate, installUpdate }) {
+export function renderSettings(root, picker, { done, openRepo, setTheme, setFast, setAutostart, checkUpdate, installUpdate }) {
   root.replaceChildren()
   root.className = 'settings'
   root.onkeydown = null
@@ -67,6 +67,28 @@ export function renderSettings(root, picker, { done, openRepo, setTheme, setFast
     }
   }
 
+  // Applied at once, unlike the tools, which wait for `done`. `set` answers with the state it ended in.
+  function toggle(id, name, text, set) {
+    const card = element('label', null, 'link')
+    const about = element('div')
+    const detail = element('small', text)
+    detail.id = id + '-detail'
+    const input = element('input')
+    input.type = 'checkbox'
+    input.setAttribute('role', 'switch')
+    input.setAttribute('aria-label', name)
+    input.setAttribute('aria-describedby', detail.id)
+    input.checked = picker[id]
+    input.onchange = async () => {
+      input.disabled = true
+      input.checked = await set(input.checked)
+      input.disabled = false
+    }
+    about.append(element('span', name, 'name'), detail)
+    card.append(about, input)
+    return card
+  }
+
   for (const { tool, selected, installed } of picker.tools) {
     const row = element('li', null, 'tool')
     const [name] = tools[tool]
@@ -91,25 +113,9 @@ export function renderSettings(root, picker, { done, openRepo, setTheme, setFast
     list.append(row)
   }
   finish.onclick = () => done(picked().map(row => row.dataset.tool))
-  // Applied at once, unlike the tools above, which wait for `done`.
-  const live = element('label', null, 'link')
-  const about = element('div')
-  const detail = element('small', '응답 직후 사용률을 반영합니다. Claude는 상태줄 설정이 변경됩니다.')
-  detail.id = 'fast-detail'
-  const toggle = element('input')
-  toggle.type = 'checkbox'
-  toggle.setAttribute('role', 'switch')
-  toggle.setAttribute('aria-label', '빠른 조회')
-  toggle.setAttribute('aria-describedby', detail.id)
-  toggle.checked = picker.fast
-  toggle.disabled = picker.first
-  toggle.onchange = async () => {
-    toggle.disabled = true
-    toggle.checked = await setFast(toggle.checked)
-    toggle.disabled = false
-  }
-  about.append(element('span', '빠른 조회', 'name'), detail)
-  live.append(about, toggle)
+  const fast = toggle('fast', '빠른 조회', '응답 직후 사용률을 반영합니다. Claude는 상태줄 설정이 변경됩니다.', setFast)
+  fast.querySelector('input').disabled = picker.first
+  const autostart = toggle('autostart', 'Windows 시작 시 실행', '로그인하면 위젯이 자동으로 켜집니다.', setAutostart)
   const footer = element('footer')
   const repo = element('button', null, 'repo')
   repo.append(icon(github), element('span', 'v' + version))
@@ -139,7 +145,7 @@ export function renderSettings(root, picker, { done, openRepo, setTheme, setFast
     themes.append(button)
   }
   footer.append(versions, themes, finish)
-  root.append(element('h1', '사용할 도구'), hint, list, live, footer)
+  root.append(element('h1', '사용할 도구'), hint, list, fast, autostart, footer)
   applyTheme(document.documentElement.dataset.theme)
   refresh()
 

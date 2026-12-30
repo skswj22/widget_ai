@@ -56,6 +56,10 @@ function openSettings(value) {
       console.error(error)
       return !enabled
     }),
+    setAutostart: enabled => invoke('set_autostart', { enabled }).catch(error => {
+      console.error(error)
+      return !enabled
+    }),
     checkUpdate: () => invoke('check_update'),
     installUpdate: () => invoke('install_update')
   })
