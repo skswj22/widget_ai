@@ -151,7 +151,7 @@ impl TokenIndex {
                 continue;
             }
             let usage = self.files.entry(path.clone()).or_default();
-            usage.update(tool, &path, first).ok()?;
+            let _ = usage.update(tool, &path, first);
             seen.insert(path);
             daily.today += usage.days.get(&today).copied().unwrap_or(0);
             // Unchanged files keep days that have since left the week.
@@ -298,6 +298,17 @@ mod tests {
                 })
             );
         }
+        // A file that cannot be opened keeps its last count and does not hide the others.
+        let _locked =
+            std::os::windows::fs::OpenOptionsExt::share_mode(fs::File::options().read(true), 0)
+                .open(
+                    root.path()
+                        .join("b/.system_generated/logs/transcript.jsonl"),
+                )
+                .unwrap();
+        let today = |index: &mut TokenIndex| index.read(Tool::Agy, root.path(), now).unwrap().today;
+        assert_eq!(today(&mut index), 647);
+        assert_eq!(today(&mut TokenIndex::default()), 323);
     }
 
     #[test]
