@@ -65,10 +65,11 @@ Claude   76%
 | --- | --- | --- | --- |
 | Codex | `codex app-server` 계정 한도 | 1분, 세션 기록은 1초마다 확인 | 로컬 세션 기록 |
 | Claude Code | `claude -p "/usage"` 계정 한도 및 상태줄 | 2분(상태줄 1~2초) | 로컬 대화 기록 |
-| agy | `agy usage --json` Gemini 한도 | 2분 | 미표시 |
+| agy | `agy usage --json` Gemini 한도 | 2분, 대화 기록이 늘면 바로 조회 | 미표시 |
 
 - 한도는 각 도구 서버의 계정 전체 기준이며 조회 시 토큰 미소모.
 - Codex는 계정 확인 후 새 세션 기록의 한도를 카드와 작업표시줄에 반영. 1분마다 직접 조회로 보정하고 토큰 합계 갱신.
+- agy는 이 PC의 대화 기록 파일 길이만 확인(내용 미열람). 응답이 끝나면 한도를 바로 조회하며 조회 간격은 최소 15초.
 - Codex 한도 조회 실패 시 유효한 기존 값과 새 기록 사용. Claude는 마지막 값 유지 후 5분 뒤 재시도.
 - 주간 토큰은 오늘 포함 최근 7일 합계(주간 한도 초기화 시점과 상이 가능, 캐시 포함, 타 PC 사용량 제외).
 
@@ -122,7 +123,7 @@ npx playwright test
 
 ## 문서
 
-- 설계: [전체 구성](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [설치와 Claude 연동](docs/superpowers/specs/2026-12-29-installer-claude-link-design.md), [계정 전환](docs/superpowers/specs/2026-12-29-account-reset-design.md), [도구 고르기](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편](docs/superpowers/specs/2026-12-30-theme-settings-design.md), [Codex 실시간 반영](docs/superpowers/specs/2026-12-30-codex-live-design.md)
+- 설계: [전체 구성](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [설치와 Claude 연동](docs/superpowers/specs/2026-12-29-installer-claude-link-design.md), [계정 전환](docs/superpowers/specs/2026-12-29-account-reset-design.md), [도구 고르기](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편](docs/superpowers/specs/2026-12-30-theme-settings-design.md), [Codex 실시간 반영](docs/superpowers/specs/2026-12-30-codex-live-design.md), [agy 바로 조회](docs/superpowers/specs/2026-12-30-agy-live-design.md)
 - [Windows 실기 검증](docs/windows-verification.md)
 - [Claude Code 상태줄 연동](docs/claude-statusline.md)
 
