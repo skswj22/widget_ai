@@ -14,8 +14,6 @@ Orca를 설치하거나 실행하지 않아도 동작해야 한다. 계정 전�
 
 ![세 도구의 사용량을 Rust에서 집계해 작업표시줄과 A안에 전달하고, A안의 카드에서 상세 화면을 여는 구조](widget-ai-stack.png)
 
-[오프라인 HTML](widget-ai-stack.html) · [밝은 테마 PNG](widget-ai-stack.png) · [어두운 테마 PNG](widget-ai-stack-dark.png)
-
 파란 선은 사용량 데이터의 흐름이고 회색 선은 화면 이동이다. Claude Team의 상태줄 한도는 Orca를 거치지 않고 조회했다. 상세 화면의 토큰은 Codex와 Claude에만 표시한다.
 
 ## 화면과 이동
