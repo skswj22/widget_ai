@@ -113,6 +113,7 @@ pub(crate) type Updates = [(i64, Option<crate::usage::model::Limit>); 2];
 #[derive(Default)]
 pub(crate) struct Live {
     account: Option<u64>,
+    next_idle: usize,
     #[cfg(test)]
     opened: usize,
     files: std::collections::HashMap<PathBuf, Cursor>,
@@ -125,6 +126,7 @@ struct Cursor {
     length: u64,
     created: Option<std::time::SystemTime>,
     blocked: bool,
+    active: u8,
     owner: Option<u64>,
     tail: Vec<u8>,
 }
@@ -142,6 +144,7 @@ impl Live {
         let mut paths = Vec::new();
         super::jsonl_files(dir, &mut paths);
         let mut updates = Updates::default();
+        let mut idle = Vec::new();
         for path in paths {
             let cursor = self.files.entry(path.clone()).or_default();
             if initial {
@@ -150,13 +153,36 @@ impl Live {
                     ..Default::default()
                 };
             }
-            if !cursor.blocked {
-                #[cfg(test)]
-                {
-                    self.opened += 1;
-                }
-                let _ = cursor.read(&path, initial, now, account, &mut self.owners, &mut updates);
+            if cursor.blocked {
+                continue;
             }
+            if !initial && cursor.created.is_some() && cursor.active == 0 {
+                idle.push(path);
+                continue;
+            }
+            #[cfg(test)]
+            {
+                self.opened += 1;
+            }
+            let _ = cursor.read(&path, initial, now, account, &mut self.owners, &mut updates);
+        }
+        idle.sort_unstable();
+        for _ in 0..idle.len().min(128) {
+            self.next_idle %= idle.len();
+            let path = &idle[self.next_idle];
+            self.next_idle += 1;
+            #[cfg(test)]
+            {
+                self.opened += 1;
+            }
+            let _ = self.files.get_mut(path).unwrap().read(
+                path,
+                false,
+                now,
+                account,
+                &mut self.owners,
+                &mut updates,
+            );
         }
         updates
     }
@@ -176,6 +202,10 @@ impl Cursor {
         let mut file = fs::File::open(path)?;
         let meta = file.metadata()?;
         let length = meta.len();
+        self.active = self.active.saturating_sub(1);
+        if !initial && length > self.length {
+            self.active = 30;
+        }
         let created = meta.created().ok();
         if created == self.created && length == self.length {
             return Ok(());
