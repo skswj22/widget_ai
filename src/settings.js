@@ -1,6 +1,7 @@
 import { version } from '../package.json'
 import github from './logos/github.svg'
 import moon from './logos/moon.svg'
+import refreshIcon from './logos/refresh.svg'
 import sun from './logos/sun.svg'
 import { element, logo, tools } from './view.js'
 
@@ -16,8 +17,8 @@ function icon(src) {
   return image
 }
 
-/** Lets the user pick tools and put them in order. `done` gets the picked ones from top to bottom. */
-export function renderSettings(root, picker, { done, openRepo, setTheme, setFast }) {
+/** Lets the user pick tools and put them in order. `done` gets the picked ones from top to bottom. Returns what shows a newer version. */
+export function renderSettings(root, picker, { done, openRepo, setTheme, setFast, checkUpdate, installUpdate }) {
   root.replaceChildren()
   root.className = 'settings'
   root.onkeydown = null
@@ -114,6 +115,20 @@ export function renderSettings(root, picker, { done, openRepo, setTheme, setFast
   repo.append(icon(github), element('span', 'v' + version))
   repo.setAttribute('aria-label', 'GitHub 저장소 열기, v' + version)
   repo.onclick = openRepo
+  const check = element('button', null, 'check')
+  const answer = element('span')
+  answer.setAttribute('role', 'status')
+  check.title = '업데이트 확인'
+  check.setAttribute('aria-label', check.title)
+  check.append(icon(refreshIcon), answer)
+  check.onclick = async () => {
+    check.disabled = true
+    answer.textContent = '확인 중'
+    answer.textContent = await checkUpdate().then(version => version ? '' : '최신 버전', () => '확인 실패')
+    check.disabled = false
+  }
+  const versions = element('div', null, 'versions')
+  versions.append(repo, check)
   const themes = element('div', null, 'theme')
   for (const [value, name, src] of [['light', '라이트 모드', sun], ['dark', '다크 모드', moon]]) {
     const button = element('button')
@@ -123,8 +138,40 @@ export function renderSettings(root, picker, { done, openRepo, setTheme, setFast
     button.append(icon(src))
     themes.append(button)
   }
-  footer.append(repo, themes, finish)
+  footer.append(versions, themes, finish)
   root.append(element('h1', '사용할 도구'), hint, list, live, footer)
   applyTheme(document.documentElement.dataset.theme)
   refresh()
+
+  const card = element('div', null, 'link new')
+  const title = element('span', null, 'name')
+  const note = element('small')
+  const install = element('button', '설치', 'install')
+  const text = element('div')
+  text.append(title, note)
+  card.append(text, install)
+  function showUpdate(version) {
+    if (install.disabled) return
+    check.hidden = !!version
+    card.remove()
+    if (!version) return
+    title.textContent = `새 버전 ${version}`
+    note.textContent = '설치하는 동안 위젯이 잠시 꺼집니다.'
+    install.onclick = async () => {
+      install.disabled = true
+      title.textContent = `${version} 설치 중`
+      note.textContent = '설치가 끝나면 위젯이 다시 켜집니다.'
+      try {
+        await installUpdate()
+      } catch (error) {
+        console.error(error)
+        install.disabled = false
+        title.textContent = `${version} 설치 실패`
+        note.textContent = '기존 버전이 그대로 유지됩니다.'
+      }
+    }
+    root.prepend(card)
+  }
+  showUpdate(picker.update)
+  return showUpdate
 }

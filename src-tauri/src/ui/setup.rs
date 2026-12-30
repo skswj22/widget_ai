@@ -1,5 +1,8 @@
 use super::modes::{self, Shared, Theme, Widgets, clean};
-use crate::usage::{model::Tool, providers, refresh};
+use crate::{
+    update::Found,
+    usage::{model::Tool, providers, refresh},
+};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -16,6 +19,7 @@ pub struct Picker {
     tools: Vec<Choice>,
     theme: Theme,
     fast: bool,
+    update: Option<String>,
     #[serde(flatten)]
     widgets: Widgets,
 }
@@ -52,7 +56,7 @@ pub fn settings_place(desktop_visible: bool, popup_visible: bool) -> Place {
 }
 
 #[tauri::command]
-pub fn picker(state: State<'_, Shared>) -> Picker {
+pub fn picker(state: State<'_, Shared>, found: State<'_, Found>) -> Picker {
     let current = state.modes();
     let widgets = Widgets::from(&current);
     let saved = current.tools;
@@ -61,6 +65,7 @@ pub fn picker(state: State<'_, Shared>) -> Picker {
         tools: choices(saved.as_deref(), providers::installed),
         theme: current.theme,
         fast: current.fast == Some(true),
+        update: found.version(),
         widgets,
     }
 }

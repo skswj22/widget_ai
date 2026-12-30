@@ -84,7 +84,7 @@ test.describe('app window', () => {
     ]
   })
 
-  async function open(page, label, first = false, { theme = 'dark', fast = false, readings = snapshot.readings, hold = false } = {}) {
+  async function open(page, label, first = false, { theme = 'dark', fast = false, update = null, readings = snapshot.readings, hold = false } = {}) {
     await page.addInitScript(({ snapshot, label, picker, hold }) => {
       const callbacks = []
       const handlers = {}
@@ -103,11 +103,11 @@ test.describe('app window', () => {
           window.calls.push([cmd, args])
           if (cmd === 'plugin:event|listen') handlers[args.event] = args
           if (cmd === 'picker') await released
-          if (cmd === 'set_fast') return new Promise((resolve, reject) => { [window.answer, window.refuse] = [resolve, reject] })
+          if (['set_fast', 'check_update', 'install_update'].includes(cmd)) return new Promise((resolve, reject) => { [window.answer, window.refuse] = [resolve, reject] })
           return { snapshot, picker }[cmd] ?? null
         }
       }
-    }, { snapshot: { ...snapshot, readings }, label, picker: picker(first, theme, fast), hold })
+    }, { snapshot: { ...snapshot, readings }, label, picker: { ...picker(first, theme, fast), update }, hold })
     await page.goto('/')
     if (hold || !readings.length) return
     await expect(page.locator(first && label === 'widget' ? '.tool' : '.card')).toHaveCount(3)
@@ -156,7 +156,7 @@ test.describe('app window', () => {
       canvas.drawImage(image, 0, 0)
       const box = part => document.querySelector(part).getBoundingClientRect()
       const middle = ({ top, height }) => top + height / 2
-      return [['.repo img', '.done'], ['.repo span', '.done'], ['.theme img', '.done'], ['.link div', '.link'], ['.link input', '.link'], ['.grip', '.tool'], ['.name', '.tool']].map(([part, line]) => {
+      return [['.repo img', '.done'], ['.repo span', '.done'], ['.theme img', '.done'], ['.link div', '.link'], ['.link input', '.link'], ['.check img', '.done'], ['.grip', '.tool'], ['.name', '.tool']].map(([part, line]) => {
         const { left, right, top, bottom } = box(part)
         const [x, y] = [Math.floor(left), Math.floor(top) - 4]
         const [width, height] = [Math.ceil(right) - x, Math.ceil(bottom) + 4 - y]
@@ -165,7 +165,60 @@ test.describe('app window', () => {
         return Math.abs(y + (drawn[0] + drawn.at(-1) + 1) / 2 - middle(box(line)))
       })
     }, shot)
-    expect(off.map(Math.floor), off.join()).toEqual([0, 0, 0, 0, 0, 0, 0])
+    expect(off.map(Math.floor), off.join()).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
+  })
+
+  const dot = page => page.locator('.bar .new')
+
+  for (const label of ['widget', 'popup']) {
+    test('new_version_shows_in_' + label, async ({ page }) => {
+      await open(page, label)
+      await expect(dot(page)).toHaveCount(0)
+      await page.evaluate(() => window.emit('update-found', '9.1.0'))
+      await expect(dot(page)).toHaveAttribute('aria-label', '설정, 새 버전 있음')
+      await page.evaluate(() => window.emit('update-found', null))
+      await expect(dot(page)).toHaveCount(0)
+    })
+  }
+
+  test('update_check', async ({ page }) => {
+    await open(page, 'widget', true)
+    const check = page.getByRole('button', { name: '업데이트 확인' })
+    const card = page.locator('.link.new')
+    await expect(card).toHaveCount(0)
+    await check.click()
+    await expect(check).toBeDisabled()
+    await expect(page.locator('.check')).toHaveText('확인 중')
+    await page.evaluate(() => window.answer(null))
+    await expect(page.locator('.check')).toHaveText('최신 버전')
+    await check.click()
+    await page.evaluate(() => window.refuse())
+    await expect(page.locator('.check')).toHaveText('확인 실패')
+    // Finding one must not undo an order that is not saved yet.
+    await page.locator('.tool').first().press('ArrowDown')
+    await check.click()
+    await page.evaluate(() => { window.emit('update-found', '9.1.0'); window.answer('9.1.0') })
+    await expect(card).toContainText('새 버전 9.1.0')
+    await expect(page.locator('.check')).toBeHidden()
+    expect(await order(page)).toEqual(['agy', 'claude', 'codex'])
+  })
+
+  test('update_install', async ({ page }) => {
+    await open(page, 'widget', true, { update: '9.1.0' })
+    const card = page.locator('.link.new')
+    const install = card.getByRole('button', { name: '설치' })
+    const height = (await card.boundingBox()).height
+    await install.click()
+    await expect(card).toContainText('9.1.0 설치 중')
+    await expect(install).toBeHidden()
+    // The daily check may answer meanwhile.
+    await page.evaluate(() => window.emit('update-found', '9.1.0'))
+    await expect(card).toContainText('9.1.0 설치 중')
+    expect((await card.boundingBox()).height).toBe(height)
+    await page.evaluate(() => window.refuse())
+    await expect(card).toContainText('9.1.0 설치 실패')
+    await install.click()
+    expect((await calls(page)).filter(cmd => cmd === 'install_update')).toHaveLength(2)
   })
 
   const theme = page => page.evaluate(() => document.documentElement.dataset.theme)
@@ -219,7 +272,7 @@ test.describe('app window', () => {
     expect(await bar()).toContain('rgb(28, 28, 30) 34%')
     await page.evaluate(() => window.emit('open-settings'))
     await expect(page.locator('.tool')).toHaveCount(3)
-    expect(await filters()).toEqual(['none', 'none', 'invert(1)', 'invert(1)'])
+    expect(await filters()).toEqual(['none', 'none', 'invert(1)', 'invert(1)', 'invert(1)'])
     await page.keyboard.press('Escape')
     await page.evaluate(() => window.emit('theme-changed', 'dark'))
     expect(await filters()).toEqual(['none', 'none', 'none'])

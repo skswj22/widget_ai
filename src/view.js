@@ -64,8 +64,8 @@ function summary(reading, now, select) {
   return card
 }
 
-/** `shown` says which widgets are on. The last one cannot be turned off. */
-function toolbar({ shown, run }) {
+/** `shown` says which widgets are on. The last one cannot be turned off. `version` is a newer one, if any. */
+function toolbar({ shown, version, run }) {
   const bar = element('nav', null, 'bar')
   for (const [id, name, src] of [['desktop', '바탕화면 위젯', desktop], ['taskbar', '작업표시줄 위젯', taskbar], ['settings', '설정', settings], ['quit', '종료', quit]]) {
     const button = element('button')
@@ -78,6 +78,10 @@ function toolbar({ shown, run }) {
     if (id in shown) {
       button.setAttribute('aria-pressed', shown[id])
       button.disabled = shown[id] && Object.values(shown).filter(Boolean).length === 1
+    }
+    if (id === 'settings' && version) {
+      button.className = 'new'
+      button.setAttribute('aria-label', name + ', 새 버전 있음')
     }
     button.onclick = () => run(id)
     button.append(image)
