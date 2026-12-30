@@ -17,7 +17,7 @@ function icon(src) {
 }
 
 /** Lets the user pick tools and put them in order. `done` gets the picked ones from top to bottom. */
-export function renderSettings(root, picker, { done, openRepo, setTheme, setLink }) {
+export function renderSettings(root, picker, { done, openRepo, setTheme, setFast }) {
   root.replaceChildren()
   root.className = 'settings'
   root.onkeydown = null
@@ -92,17 +92,23 @@ export function renderSettings(root, picker, { done, openRepo, setTheme, setLink
   finish.onclick = () => done(picked().map(row => row.dataset.tool))
   // Applied at once, unlike the tools above, which wait for `done`.
   const live = element('label', null, 'link')
+  const about = element('div')
+  const detail = element('small', '응답 직후 사용률을 반영합니다. Claude는 상태줄 설정이 변경됩니다.')
+  detail.id = 'fast-detail'
   const toggle = element('input')
   toggle.type = 'checkbox'
   toggle.setAttribute('role', 'switch')
-  toggle.checked = picker.linked
+  toggle.setAttribute('aria-label', '빠른 조회')
+  toggle.setAttribute('aria-describedby', detail.id)
+  toggle.checked = picker.fast
   toggle.disabled = picker.first
   toggle.onchange = async () => {
     toggle.disabled = true
-    toggle.checked = await setLink(toggle.checked)
+    toggle.checked = await setFast(toggle.checked)
     toggle.disabled = false
   }
-  live.append(element('span', 'Claude 실시간 연동', 'name'), toggle)
+  about.append(element('span', '빠른 조회', 'name'), detail)
+  live.append(about, toggle)
   const footer = element('footer')
   const repo = element('button', null, 'repo')
   repo.append(icon(github), element('span', 'v' + version))

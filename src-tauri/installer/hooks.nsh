@@ -44,7 +44,7 @@ FunctionEnd
   ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --finish-install' $0
   ${If} ${Errors}
   ${OrIf} $0 != 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "설치가 완료되었으나 Claude 실시간 연동을 다시 활성화하지 못했습니다. 위젯 설정에서 Claude 실시간 연동을 켜십시오." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "설치가 완료되었으나 Claude 상태줄을 다시 연결하지 못했습니다. 위젯 설정에서 빠른 조회를 해제한 뒤 다시 켜십시오." /SD IDOK
   ${EndIf}
 !macroend
 
@@ -61,7 +61,7 @@ FunctionEnd
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --prepare-uninstall$1' $0
     ${If} ${Errors}
     ${OrIf} $0 != 0
-      MessageBox MB_OK|MB_ICONSTOP "Claude 상태줄을 복원하지 못해 제거를 중단했습니다.$\n$\n위젯을 다시 실행하여 Claude 실시간 연동을 해제한 뒤 제거하십시오. 문제가 지속되면 Claude 설정 파일(settings.json)의 statusLine에서 widget-statusline.exe를 삭제하십시오." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "Claude 상태줄을 복원하지 못해 제거를 중단했습니다.$\n$\n위젯을 다시 실행하여 빠른 조회를 해제한 뒤 제거하십시오. 문제가 지속되면 Claude 설정 파일(settings.json)의 statusLine에서 widget-statusline.exe를 삭제하십시오." /SD IDOK
       SetErrorLevel 1
       Abort
     ${EndIf}

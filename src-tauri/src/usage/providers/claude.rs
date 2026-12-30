@@ -10,6 +10,7 @@ use std::{
     sync::atomic::{AtomicI64, Ordering},
 };
 
+// Claude's usage service refuses clients that ask too often, so wait longer after a failure.
 const RETRY: i64 = 300;
 static NEXT: AtomicI64 = AtomicI64::new(0);
 

@@ -1,7 +1,7 @@
 use super::modes::{self, Shared, Theme, clean};
 use crate::usage::{model::Tool, providers, refresh};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Serialize)]
 pub struct Choice {
@@ -15,7 +15,7 @@ pub struct Picker {
     first: bool,
     tools: Vec<Choice>,
     theme: Theme,
-    linked: bool,
+    fast: bool,
 }
 
 /// Picked tools come first in their saved order. The first run picks whatever is installed.
@@ -57,7 +57,7 @@ pub fn picker(state: State<'_, Shared>) -> Picker {
         first: saved.is_none(),
         tools: choices(saved.as_deref(), providers::installed),
         theme: current.theme,
-        linked: modes::linked(),
+        fast: current.fast == Some(true),
     }
 }
 
@@ -68,6 +68,9 @@ pub fn choose_tools(app: AppHandle, tools: Vec<Tool>) {
         modes::change(&app, |m| m.tools = Some(tools));
         // The other window may still show the settings with the old choice.
         let _ = app.emit("tools-chosen", ());
+        if app.state::<Shared>().fast() {
+            std::thread::spawn(move || modes::sync_link(&app));
+        }
     }
 }
 

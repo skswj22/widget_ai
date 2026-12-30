@@ -221,12 +221,8 @@ pub fn choose(app: &AppHandle, tools: Vec<Tool>) {
     publish(app, &state);
 }
 
-fn interval(tool: Tool) -> Duration {
-    Duration::from_secs(match tool {
-        Tool::Codex => 60,
-        // Claude's usage service refuses clients that ask too often.
-        Tool::Claude | Tool::Agy => 120,
-    })
+fn is_fast(app: &AppHandle) -> bool {
+    app.state::<crate::ui::modes::Shared>().fast()
 }
 
 fn root(tool: Tool) -> Option<PathBuf> {
@@ -239,6 +235,8 @@ fn root(tool: Tool) -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(folder)))
 }
+
+const INTERVAL: Duration = Duration::from_secs(60);
 
 pub fn start(app: &AppHandle) {
     let shared = app.state::<Shared>().inner().clone();
@@ -280,7 +278,7 @@ pub fn start(app: &AppHandle) {
                     }
                 }
                 drop(guard);
-                std::thread::park_timeout(interval(tool).saturating_sub(started.elapsed()));
+                std::thread::park_timeout(INTERVAL.saturating_sub(started.elapsed()));
             }
         });
         let worker = (tool, worker.thread().clone());
@@ -295,8 +293,9 @@ pub fn start(app: &AppHandle) {
         .cloned()
     {
         let state = shared.clone();
+        let handle = app.clone();
         crate::usage::agy_watch::start(
-            move || state.lock().unwrap().tools.contains(&Tool::Agy),
+            move || is_fast(&handle) && state.lock().unwrap().tools.contains(&Tool::Agy),
             agy,
         );
     }
@@ -305,7 +304,12 @@ pub fn start(app: &AppHandle) {
         let mut live = providers::codex::Live::default();
         loop {
             std::thread::sleep(Duration::from_secs(1));
-            let account = shared.lock().unwrap().accounts[0];
+            let fast = is_fast(&handle);
+            // Starting over skips what was logged while this was off.
+            if !fast {
+                live = Default::default();
+            }
+            let account = shared.lock().unwrap().accounts[0].filter(|_| fast);
             let updates = account.and_then(|key| {
                 root(Tool::Codex).map(|dir| {
                     live.scan(&dir.join("sessions"), key, chrono::Utc::now().timestamp())

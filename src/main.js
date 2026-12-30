@@ -46,7 +46,7 @@ function openSettings(value) {
     },
     openRepo: () => invoke('open_repo').catch(console.error),
     setTheme: theme => invoke('set_theme', { theme }).catch(console.error),
-    setLink: enabled => invoke('set_link', { enabled }).catch(error => {
+    setFast: enabled => invoke('set_fast', { enabled }).then(() => enabled, error => {
       console.error(error)
       return !enabled
     })

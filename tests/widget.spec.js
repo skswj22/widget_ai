@@ -71,10 +71,10 @@ test('detail_and_back', async ({ page }) => {
 test.describe('app window', () => {
   const calls = page => page.evaluate(() => window.calls.map(([cmd]) => cmd))
 
-  const picker = (first, theme, linked) => ({
+  const picker = (first, theme, fast) => ({
     first,
     theme,
-    linked,
+    fast,
     tools: [
       { tool: 'claude', selected: true, installed: true },
       { tool: 'agy', selected: true, installed: true },
@@ -82,7 +82,7 @@ test.describe('app window', () => {
     ]
   })
 
-  async function open(page, label, first = false, { theme = 'dark', linked = false, readings = snapshot.readings, hold = false } = {}) {
+  async function open(page, label, first = false, { theme = 'dark', fast = false, readings = snapshot.readings, hold = false } = {}) {
     await page.addInitScript(({ snapshot, label, picker, hold }) => {
       const callbacks = []
       const handlers = {}
@@ -101,11 +101,11 @@ test.describe('app window', () => {
           window.calls.push([cmd, args])
           if (cmd === 'plugin:event|listen') handlers[args.event] = args
           if (cmd === 'picker') await released
-          if (cmd === 'set_link') return new Promise(resolve => { window.answer = resolve })
+          if (cmd === 'set_fast') return new Promise((resolve, reject) => { [window.answer, window.refuse] = [resolve, reject] })
           return { snapshot, picker }[cmd] ?? null
         }
       }
-    }, { snapshot: { ...snapshot, readings }, label, picker: picker(first, theme, linked), hold })
+    }, { snapshot: { ...snapshot, readings }, label, picker: picker(first, theme, fast), hold })
     await page.goto('/')
     if (hold || !readings.length) return
     await expect(page.locator(first && label === 'widget' ? '.tool' : '.card')).toHaveCount(3)
@@ -154,7 +154,7 @@ test.describe('app window', () => {
       canvas.drawImage(image, 0, 0)
       const box = part => document.querySelector(part).getBoundingClientRect()
       const middle = ({ top, height }) => top + height / 2
-      return [['.repo img', '.done'], ['.repo span', '.done'], ['.theme img', '.done'], ['.link .name', '.link'], ['.link input', '.link'], ['.grip', '.tool'], ['.name', '.tool']].map(([part, line]) => {
+      return [['.repo img', '.done'], ['.repo span', '.done'], ['.theme img', '.done'], ['.link div', '.link'], ['.link input', '.link'], ['.grip', '.tool'], ['.name', '.tool']].map(([part, line]) => {
         const { left, right, top, bottom } = box(part)
         const [x, y] = [Math.floor(left), Math.floor(top) - 4]
         const [width, height] = [Math.ceil(right) - x, Math.ceil(bottom) + 4 - y]
@@ -263,42 +263,43 @@ test.describe('app window', () => {
     }
   })
 
-  const link = page => page.getByRole('switch', { name: 'Claude 실시간 연동' })
-  const links = page => page.evaluate(() => window.calls.filter(([cmd]) => cmd === 'set_link').map(([, args]) => args.enabled))
+  const fast = page => page.getByRole('switch', { name: '빠른 조회' })
+  const switched = page => page.evaluate(() => window.calls.filter(([cmd]) => cmd === 'set_fast').map(([, args]) => args.enabled))
 
-  test('link_switch', async ({ page }) => {
-    await open(page, 'widget', false, { linked: true })
+  test('fast_switch', async ({ page }) => {
+    await open(page, 'widget', false, { fast: true })
     await page.evaluate(() => window.emit('open-settings'))
-    await expect(link(page)).toBeChecked()
+    await expect(fast(page)).toBeChecked()
+    await expect(fast(page)).toHaveAccessibleDescription('응답 직후 사용률을 반영합니다. Claude는 상태줄 설정이 변경됩니다.')
     await page.locator('.tool[data-tool=agy]').press('ArrowUp')
     await page.getByRole('checkbox', { name: 'Codex' }).check()
-    await link(page).click()
-    await expect(link(page)).toBeDisabled()
-    await link(page).click({ force: true })
-    expect(await links(page)).toEqual([false])
-    await page.evaluate(() => window.answer(false))
-    await expect(link(page)).toBeEnabled()
-    await expect(link(page)).not.toBeChecked()
+    await fast(page).click()
+    await expect(fast(page)).toBeDisabled()
+    await fast(page).click({ force: true })
+    expect(await switched(page)).toEqual([false])
+    await page.evaluate(() => window.answer())
+    await expect(fast(page)).toBeEnabled()
+    await expect(fast(page)).not.toBeChecked()
     expect(await order(page)).toEqual(['agy', 'claude', 'codex'])
     await expect(page.getByRole('checkbox', { name: 'Codex' })).toBeChecked()
     expect(await chosen(page)).toEqual([])
   })
 
-  test('link_switch_reverts', async ({ page }) => {
+  test('fast_switch_reverts', async ({ page }) => {
     await open(page, 'widget')
     await page.evaluate(() => window.emit('open-settings'))
-    await expect(link(page)).not.toBeChecked()
-    await link(page).click()
-    expect(await links(page)).toEqual([true])
-    await page.evaluate(() => window.answer(false))
-    await expect(link(page)).toBeEnabled()
-    await expect(link(page)).not.toBeChecked()
+    await expect(fast(page)).not.toBeChecked()
+    await fast(page).click()
+    expect(await switched(page)).toEqual([true])
+    await page.evaluate(() => window.refuse('failed'))
+    await expect(fast(page)).toBeEnabled()
+    await expect(fast(page)).not.toBeChecked()
   })
 
-  // Linking writes the limits file, which would make an unfinished first run look finished.
-  test('link_waits_for_first_run', async ({ page }) => {
+  // Linking Claude writes the limits file, which would make an unfinished first run look finished.
+  test('fast_waits_for_first_run', async ({ page }) => {
     await open(page, 'widget', true)
-    await expect(link(page)).toBeDisabled()
+    await expect(fast(page)).toBeDisabled()
   })
 
   test('hidden_popup_skips_first_run', async ({ page }) => {

@@ -33,6 +33,8 @@ pub struct Modes {
     /// The chosen tools in display order. `None` until the first run is finished.
     pub tools: Option<Vec<Tool>>,
     pub theme: Theme,
+    /// Whether each tool is also read its own faster way. `None` until `adopt_link`.
+    pub fast: Option<bool>,
 }
 impl Default for Modes {
     fn default() -> Self {
@@ -43,10 +45,23 @@ impl Default for Modes {
             edges: (None, None),
             tools: None,
             theme: Theme::Dark,
+            fast: None,
         }
     }
 }
 impl Modes {
+    /// Versions before 1.4.0 had only the link to Claude, so whoever had it on keeps it on.
+    fn adopt_link(&mut self, linked: bool) {
+        self.fast.get_or_insert(linked);
+    }
+    /// Claude's faster way changes its settings, so only people who show Claude get that.
+    fn wants_link(&self) -> bool {
+        let claude = self
+            .tools
+            .as_ref()
+            .is_some_and(|t| t.contains(&Tool::Claude));
+        self.fast == Some(true) && claude
+    }
     /// Whether anything is on screen. The taskbar widget waits until the tools are chosen.
     fn shown(&self) -> bool {
         self.desktop || (self.taskbar && self.tools.is_some())
@@ -185,6 +200,9 @@ impl Shared {
     pub(super) fn modes(&self) -> Modes {
         self.0.lock().unwrap().modes.clone()
     }
+    pub fn fast(&self) -> bool {
+        self.modes().fast == Some(true)
+    }
     fn flush(&self) {
         let mut current = self.0.lock().unwrap();
         if current.needs_save()
@@ -222,6 +240,8 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     )?;
     // Moves a link made by an older install in another folder over to this one.
     let _ = LinkPaths::current().and_then(|paths| link::adopt_existing(&paths));
+    let shared = app.state::<Shared>();
+    shared.0.lock().unwrap().modes.adopt_link(linked());
     let settings = MenuItem::with_id(app, "settings", "설정...", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
@@ -289,29 +309,40 @@ fn link_checked(state: io::Result<LinkState>) -> bool {
     matches!(state, Ok(LinkState::Managed | LinkState::Legacy))
 }
 
-pub(super) fn linked() -> bool {
+fn linked() -> bool {
     link_checked(LinkPaths::current().and_then(|paths| link::inspect(&paths)))
 }
 
-/// Returns whether Claude is linked afterwards, which is not `enabled` when it failed.
 #[tauri::command(async)]
-pub fn set_link(enabled: bool) -> bool {
+pub fn set_fast(app: AppHandle, enabled: bool) {
+    app.state::<Shared>().0.lock().unwrap().modes.fast = Some(enabled);
+    sync_link(&app);
+}
+
+/// The other tools stay fast when linking Claude fails.
+pub(super) fn sync_link(app: &AppHandle) {
+    let wanted = app.state::<Shared>().modes().wants_link();
+    if wanted != linked() {
+        set_link(wanted);
+    }
+}
+
+fn set_link(enabled: bool) {
     let result = LinkPaths::current().and_then(|paths| match link::adopt_existing(&paths)? {
         LinkState::Conflict => Ok(LinkState::Conflict),
         _ => link::set_enabled(&paths, enabled),
     });
     let problem = match result {
         Ok(LinkState::Conflict) => Some(
-            "Claude 설정의 상태줄이 다른 방식으로 widget-statusline.exe를 사용하고 있어 변경하지 않았습니다. settings.json의 statusLine을 직접 수정한 뒤 다시 켜십시오.".into(),
+            "Claude 설정의 상태줄이 다른 방식으로 widget-statusline.exe를 사용하고 있어 변경하지 않았습니다. settings.json의 statusLine을 직접 수정하고 빠른 조회를 해제한 뒤 다시 켜십시오.".into(),
         ),
         Err(error) => Some(format!("Claude 설정을 변경하지 못했습니다.\n\n{error}")),
         Ok(_) => None,
     };
     if let Some(text) = problem {
-        // The switch goes back without waiting for the user to close the message.
+        // The switch answers without waiting for the user to close the message.
         std::thread::spawn(move || alert(&text));
     }
-    linked()
 }
 
 fn alert(text: &str) {
@@ -320,7 +351,7 @@ fn alert(text: &str) {
         core::{HSTRING, w},
     };
     let style = MB_OK | MB_ICONINFORMATION;
-    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Claude 실시간 연동"), style) };
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("빠른 조회"), style) };
 }
 
 pub fn on_menu(app: &AppHandle, id: &str) {
@@ -661,6 +692,7 @@ mod tests {
             edges: (Some(Side::Near), None),
             tools: Some(vec![Tool::Agy, Tool::Codex]),
             theme: Theme::Light,
+            fast: Some(true),
         };
         save(&path, &modes).unwrap();
         assert_eq!(load(&path, &limits), modes);
@@ -714,6 +746,34 @@ mod tests {
         assert!(!modes.desktop);
         modes.edit(|m| m.taskbar = false);
         assert!(modes.taskbar);
+    }
+    #[test]
+    fn fast_starts_from_old_link() {
+        let old: Modes = serde_json::from_str(r#"{"tools":["claude"]}"#).unwrap();
+        for linked in [true, false] {
+            let mut modes = old.clone();
+            modes.adopt_link(linked);
+            assert_eq!(modes.fast, Some(linked));
+            // Later runs keep the user's choice, whatever happened to the link.
+            modes.adopt_link(!linked);
+            assert_eq!(modes.fast, Some(linked));
+        }
+    }
+    #[test]
+    fn only_chosen_claude_is_linked() {
+        let wants = |tools: Option<Vec<Tool>>, fast| {
+            let modes = Modes {
+                tools,
+                fast,
+                ..Modes::default()
+            };
+            modes.wants_link()
+        };
+        assert!(wants(Some(vec![Tool::Codex, Tool::Claude]), Some(true)));
+        assert!(!wants(Some(vec![Tool::Codex]), Some(true)));
+        assert!(!wants(Some(vec![Tool::Claude]), Some(false)));
+        assert!(!wants(Some(vec![Tool::Claude]), None));
+        assert!(!wants(None, Some(true)));
     }
     // The taskbar widget stays hidden until the tools are chosen.
     #[test]
