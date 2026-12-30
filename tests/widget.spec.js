@@ -392,6 +392,56 @@ test.describe('app window', () => {
     expect(await calls(page)).toContain('close_popup')
   })
 
+  test('long_press_opens_menu', async ({ page }) => {
+    await open(page, 'widget')
+    const menus = async () => (await calls(page)).filter(cmd => cmd === 'show_menu').length
+    const hold = async (dx = 0) => {
+      const box = await page.locator('.card, .link').first().boundingBox()
+      await page.mouse.move(box.x + 60, box.y + 10)
+      await page.mouse.down()
+      await page.waitForTimeout(700)
+      expect(await menus(), 'waits for the release').toBe(before)
+      await page.mouse.move(box.x + 60 + dx, box.y + 10)
+      await page.mouse.up()
+    }
+    let before = 0
+    await hold()
+    expect(await menus()).toBe(1)
+    await expect(page.locator('.card')).toHaveCount(3)
+    before = 1
+    await hold(30)
+    expect(await menus()).toBe(1)
+    expect(await calls(page)).toContain('plugin:window|start_dragging')
+    // Windows takes the release that ends a real drag, but here it opens the details.
+    await page.keyboard.press('Escape')
+    await page.locator('.card').first().click()
+    await expect(page.locator('.card')).toHaveCount(0)
+    expect(await menus()).toBe(1)
+    // A slow click on a switch or button in the settings is still a click.
+    await page.evaluate(() => window.emit('open-settings'))
+    await hold()
+    expect(await menus()).toBe(1)
+    expect(await calls(page)).toContain('set_fast')
+  })
+
+  test('long_press_in_popup', async ({ page }) => {
+    await open(page, 'popup')
+    const menus = async () => (await calls(page)).filter(cmd => cmd === 'show_menu').length
+    const card = page.locator('.card').first()
+    await card.click({ delay: 700 })
+    expect(await menus()).toBe(1)
+    await expect(page.locator('.card')).toHaveCount(3)
+    await card.click({ button: 'right' })
+    expect(await menus()).toBe(2)
+    // Some touch screens report the long press themselves, before or after the release.
+    await card.hover()
+    await page.mouse.down()
+    await card.dispatchEvent('contextmenu')
+    await page.waitForTimeout(700)
+    await page.mouse.up()
+    expect(await menus()).toBe(3)
+  })
+
   test('drag_is_not_click', async ({ page }) => {
     await open(page, 'widget')
     const box = await page.locator('.card').first().boundingBox()

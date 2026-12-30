@@ -1,12 +1,13 @@
 use super::placement::{Placement, Rect, is_fullscreen, place_mini};
 use crate::usage::{model::Tool, refresh::Snapshot};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     mem::size_of,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
 use windows::{
@@ -72,7 +73,11 @@ struct WindowState {
 
 thread_local! {
     static STATE:RefCell<Option<WindowState>>=const {RefCell::new(None)};
+    static PRESSED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
+
+/// The same as in main.js.
+const LONG_PRESS: Duration = Duration::from_millis(600);
 
 fn rect(r: RECT) -> Rect {
     Rect {
@@ -315,7 +320,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
     match message {
         WM_TIMER => reposition(hwnd, false),
-        WM_LBUTTONUP => on_main(crate::ui::modes::mini_click),
+        WM_LBUTTONDOWN => PRESSED.set(Some(Instant::now())),
+        WM_LBUTTONUP => {
+            let held = PRESSED.take().is_some_and(|at| at.elapsed() >= LONG_PRESS);
+            on_main(if held {
+                crate::ui::modes::mini_menu
+            } else {
+                crate::ui::modes::mini_click
+            })
+        }
         WM_RBUTTONUP => on_main(crate::ui::modes::mini_menu),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         _ => return unsafe { DefWindowProcW(hwnd, message, w, l) },
