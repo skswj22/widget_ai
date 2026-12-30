@@ -123,12 +123,40 @@ test.describe('app window', () => {
     await expect(page.getByRole('checkbox', { name: 'Codex' })).not.toBeChecked()
     await expect(page.locator('.tool')).toContainText(['Claude', 'Antigravity', '설치되지 않음'])
     const { version } = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))
-    await expect(page.locator('footer')).toContainText('v' + version)
+    await page.getByRole('button', { name: `GitHub 저장소 열기, v${version}` }).click()
+    expect(await calls(page)).toContain('open_repo')
+    await expect(page.locator('.tool')).toHaveCount(3)
     await page.keyboard.press('Escape')
     await expect(page.locator('.tool')).toHaveCount(3)
     await page.getByRole('button', { name: '완료' }).click()
     await expect(page.locator('.card')).toHaveCount(3)
     expect(await chosen(page)).toEqual([['claude', 'agy']])
+  })
+
+  // Boxes can line up while the letters in them sit lower, so this measures what is drawn. Less than 1px off is fine.
+  test('settings_line_up', async ({ page }) => {
+    await open(page, 'widget', true)
+    const shot = 'data:image/png;base64,' + (await page.screenshot()).toString('base64')
+    const off = await page.evaluate(async shot => {
+      const image = new Image()
+      image.src = shot
+      await image.decode()
+      const canvas = document.createElement('canvas').getContext('2d')
+      canvas.canvas.width = image.width
+      canvas.canvas.height = image.height
+      canvas.drawImage(image, 0, 0)
+      const box = part => document.querySelector(part).getBoundingClientRect()
+      const middle = ({ top, height }) => top + height / 2
+      return [['.repo img', '.done'], ['.repo span', '.done'], ['.grip', '.tool'], ['.name', '.tool']].map(([part, line]) => {
+        const { left, right, top, bottom } = box(part)
+        const [x, y] = [Math.floor(left), Math.floor(top) - 4]
+        const [width, height] = [Math.ceil(right) - x, Math.ceil(bottom) + 4 - y]
+        const { data } = canvas.getImageData(x, y, width, height)
+        const drawn = [...Array(height).keys()].filter(row => [...Array(width).keys()].some(column => data[(row * width + column) * 4] > 90))
+        return Math.abs(y + (drawn[0] + drawn.at(-1) + 1) / 2 - middle(box(line)))
+      })
+    }, shot)
+    expect(off.map(Math.floor), off.join()).toEqual([0, 0, 0, 0])
   })
 
   test('hidden_popup_skips_first_run', async ({ page }) => {

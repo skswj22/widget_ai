@@ -7,6 +7,7 @@ pub fn run() {
             usage::refresh::snapshot,
             ui::modes::close_popup,
             ui::modes::show_menu,
+            ui::modes::open_repo,
             ui::setup::picker,
             ui::setup::choose_tools
         ])

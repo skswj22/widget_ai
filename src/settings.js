@@ -1,8 +1,9 @@
 import { version } from '../package.json'
+import github from './logos/github.svg'
 import { element, logo, tools } from './view.js'
 
 /** Lets the user pick tools and put them in order. `done` gets the picked ones from top to bottom. */
-export function renderSettings(root, items, done) {
+export function renderSettings(root, items, done, openRepo) {
   root.replaceChildren()
   root.className = 'settings'
   root.onkeydown = null
@@ -76,7 +77,14 @@ export function renderSettings(root, items, done) {
   }
   finish.onclick = () => done(picked().map(row => row.dataset.tool))
   const footer = element('footer')
-  footer.append(element('small', 'v' + version), finish)
+  const repo = element('button', null, 'repo')
+  const mark = element('img')
+  mark.src = github
+  mark.alt = ''
+  repo.append(mark, element('span', 'v' + version))
+  repo.setAttribute('aria-label', 'GitHub 저장소 열기, v' + version)
+  repo.onclick = openRepo
+  footer.append(repo, finish)
   root.append(element('h1', '사용할 도구'), hint, list, footer)
   refresh()
 }

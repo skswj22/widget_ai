@@ -473,6 +473,18 @@ pub fn show_menu(window: WebviewWindow) {
     let _ = window.popup_menu(&window.state::<Controls>().menu);
 }
 
+/// Opens the project page in the default browser. The address is fixed, so the page cannot open others.
+#[tauri::command(async)]
+pub fn open_repo() {
+    use ::windows::{
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        core::{PCWSTR, w},
+    };
+    let page = w!("https://github.com/skswj22/widget_ai");
+    let none = PCWSTR::null();
+    unsafe { ShellExecuteW(None, w!("open"), page, none, none, SW_SHOWNORMAL) };
+}
+
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
     let Some(view) = app.get_webview_window(window.label()) else {

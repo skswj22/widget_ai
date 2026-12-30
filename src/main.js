@@ -41,7 +41,7 @@ function openSettings(value) {
     const latest = await invoke('snapshot')
     closeSettings()
     update(latest)
-  })
+  }, () => invoke('open_repo').catch(console.error))
   redraw()
 }
 
