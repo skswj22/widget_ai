@@ -36,6 +36,20 @@ pub struct Modes {
     /// Whether each tool is also read its own faster way. `None` until `adopt_link`.
     pub fast: Option<bool>,
 }
+/// Which widgets are on, for the buttons above the cards.
+#[derive(Clone, Serialize)]
+pub(super) struct Widgets {
+    desktop: bool,
+    taskbar: bool,
+}
+impl From<&Modes> for Widgets {
+    fn from(modes: &Modes) -> Self {
+        Self {
+            desktop: modes.desktop,
+            taskbar: modes.taskbar,
+        }
+    }
+}
 impl Default for Modes {
     fn default() -> Self {
         Self {
@@ -214,7 +228,6 @@ impl Shared {
 }
 
 struct Controls {
-    menu: Menu<Wry>,
     desktop: CheckMenuItem<Wry>,
     taskbar: CheckMenuItem<Wry>,
 }
@@ -253,11 +266,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(Controls {
-        menu,
-        desktop,
-        taskbar,
-    });
+    app.manage(Controls { desktop, taskbar });
     if let Some(widget) = app.get_webview_window("widget") {
         crate::ui::magnet::attach(&widget);
     }
@@ -277,6 +286,7 @@ fn apply(app: &AppHandle) {
     let modes = app.state::<Shared>().modes();
     app.state::<Mini>()
         .set_visible(modes.taskbar && modes.tools.is_some());
+    let _ = app.emit("widgets-changed", Widgets::from(&modes));
     if let Some(controls) = app.try_state::<Controls>() {
         let _ = controls.desktop.set_checked(modes.desktop);
         let _ = controls.taskbar.set_checked(modes.taskbar);
@@ -510,22 +520,15 @@ pub fn mini_click(app: &AppHandle) {
     }
 }
 
-/// Also runs on the main thread. The popup owns the menu so the desktop widget is not raised.
-pub fn mini_menu(app: &AppHandle) {
-    if let Some(popup) = app.get_webview_window("popup") {
-        let _ = popup.popup_menu(&app.state::<Controls>().menu);
-    }
-}
-
 #[tauri::command]
 pub fn close_popup(app: AppHandle) {
     hide_popup(&app)
 }
 
-// Async keeps the modal menu loop out of the webview callback.
-#[tauri::command(async)]
-pub fn show_menu(window: WebviewWindow) {
-    let _ = window.popup_menu(&window.state::<Controls>().menu);
+/// The buttons above the cards do the same as the menu of the tray icon.
+#[tauri::command]
+pub fn menu(app: AppHandle, id: String) {
+    on_menu(&app, &id)
 }
 
 /// Opens the project page in the default browser. The address is fixed, so the page cannot open others.

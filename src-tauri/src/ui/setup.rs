@@ -1,4 +1,4 @@
-use super::modes::{self, Shared, Theme, clean};
+use super::modes::{self, Shared, Theme, Widgets, clean};
 use crate::usage::{model::Tool, providers, refresh};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -16,6 +16,8 @@ pub struct Picker {
     tools: Vec<Choice>,
     theme: Theme,
     fast: bool,
+    #[serde(flatten)]
+    widgets: Widgets,
 }
 
 /// Picked tools come first in their saved order. The first run picks whatever is installed.
@@ -52,12 +54,14 @@ pub fn settings_place(desktop_visible: bool, popup_visible: bool) -> Place {
 #[tauri::command]
 pub fn picker(state: State<'_, Shared>) -> Picker {
     let current = state.modes();
+    let widgets = Widgets::from(&current);
     let saved = current.tools;
     Picker {
         first: saved.is_none(),
         tools: choices(saved.as_deref(), providers::installed),
         theme: current.theme,
         fast: current.fast == Some(true),
+        widgets,
     }
 }
 

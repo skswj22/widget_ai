@@ -315,8 +315,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
     match message {
         WM_TIMER => reposition(hwnd, false),
-        WM_LBUTTONUP => on_main(crate::ui::modes::mini_click),
-        WM_RBUTTONUP => on_main(crate::ui::modes::mini_menu),
+        WM_LBUTTONUP | WM_RBUTTONUP => on_main(crate::ui::modes::mini_click),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         _ => return unsafe { DefWindowProcW(hwnd, message, w, l) },
     }

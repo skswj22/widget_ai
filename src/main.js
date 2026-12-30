@@ -9,6 +9,9 @@ let selected = null
 let current = { revision: -1, readings: [] }
 // Set while the settings are open. Updates must not redraw them, or the unsaved order is lost.
 let picker = null
+let shown = {}
+
+const menu = id => invoke('menu', { id }).catch(console.error)
 
 function select(tool) {
   selected = tool
@@ -18,7 +21,7 @@ function select(tool) {
 function redraw() {
   if (!picker) {
     root.className = ''
-    render(root, current, selected, Math.floor(Date.now() / 1000), select)
+    render(root, current, selected, Math.floor(Date.now() / 1000), select, { shown, run: menu })
   }
   const height = Math.ceil(root.getBoundingClientRect().height)
   // An empty window is not drawn and has no height.
@@ -78,10 +81,7 @@ function enableDrag() {
 async function start() {
   const popup = getCurrentWindow().label === 'popup'
   if (!popup) enableDrag()
-  document.addEventListener('contextmenu', event => {
-    event.preventDefault()
-    invoke('show_menu').catch(console.error)
-  })
+  document.addEventListener('contextmenu', event => event.preventDefault())
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return
     if (picker) {
@@ -89,10 +89,15 @@ async function start() {
     } else if (selected) select(null)
     else if (popup) invoke('close_popup').catch(console.error)
   })
+  await listen('widgets-changed', event => {
+    shown = event.payload
+    redraw()
+  })
   await listen('theme-changed', event => applyTheme(event.payload))
   // Nothing may be drawn before this, or a light widget would start out dark.
   const saved = await invoke('picker')
   applyTheme(saved.theme)
+  shown = { desktop: saved.desktop, taskbar: saved.taskbar }
   await listen('popup-closed', () => { if (popup) closeSettings() })
   await listen('tools-chosen', () => { if (picker) closeSettings() })
   // The plain `listen` would also hear requests meant for the other window.

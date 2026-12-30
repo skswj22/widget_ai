@@ -19,12 +19,21 @@ main {
 main:empty { display: none }
 button { background: none; color: inherit; border: 0; padding: 0; cursor: pointer; font: inherit }
 button:focus-visible { outline: 2px solid #4896ff; outline-offset: 2px }
+/* The icons line up with the logos and numbers in the cards. */
+.bar { display: flex; gap: 4px; height: 20px; margin: -1px 0 -3px; padding: 0 5px 0 9px }
+.bar button { display: grid; place-items: center; width: 24px; border-radius: 6px }
+.bar button:nth-child(3) { margin-left: auto }
+.bar button:enabled:hover { background: var(--chip) }
+.bar button:disabled { cursor: default }
+.bar img { width: 16px; height: 16px; opacity: .7 }
+.bar button:hover img { opacity: 1 }
+.bar [aria-pressed=false] img { opacity: .3 }
 .card, .panel { background: var(--card); border-radius: 16px; padding: 9px }
 .card { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 9px; align-items: center }
 .card:hover { background: var(--hover) }
 img { width: 22px; height: 22px; justify-self: center }
 img[alt=Codex] { width: 20px; height: 20px }
-[data-theme=light] :is(img[alt=Codex], .repo img, .theme img) { filter: invert(1) }
+[data-theme=light] :is(img[alt=Codex], .repo img, .theme img, .bar img) { filter: invert(1) }
 aside { display: grid; grid-template-columns: 1fr 1fr; gap: 9px }
 aside span { display: flex; align-items: center; gap: 9px; white-space: nowrap; color: var(--dim) }
 b { font: 700 15px Consolas, monospace; color: var(--text) }

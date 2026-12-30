@@ -9,7 +9,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             usage::refresh::snapshot,
             ui::modes::close_popup,
-            ui::modes::show_menu,
+            ui::modes::menu,
             ui::modes::open_repo,
             ui::modes::set_theme,
             ui::modes::set_fast,

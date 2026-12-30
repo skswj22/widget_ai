@@ -1,6 +1,10 @@
 import gpt from './logos/gpt.svg'
 import claude from './logos/claude.svg'
 import agy from './logos/agy.svg'
+import desktop from './logos/desktop.svg'
+import quit from './logos/quit.svg'
+import settings from './logos/settings.svg'
+import taskbar from './logos/taskbar.svg'
 import './widget.css'
 
 export const tools = {
@@ -60,6 +64,28 @@ function summary(reading, now, select) {
   return card
 }
 
+/** `shown` says which widgets are on. The last one cannot be turned off. */
+function toolbar({ shown, run }) {
+  const bar = element('nav', null, 'bar')
+  for (const [id, name, src] of [['desktop', '바탕화면 위젯', desktop], ['taskbar', '작업표시줄 위젯', taskbar], ['settings', '설정', settings], ['quit', '종료', quit]]) {
+    const button = element('button')
+    const image = element('img')
+    image.src = src
+    image.alt = ''
+    button.dataset.tool = id
+    button.title = name
+    button.setAttribute('aria-label', name)
+    if (id in shown) {
+      button.setAttribute('aria-pressed', shown[id])
+      button.disabled = shown[id] && Object.values(shown).filter(Boolean).length === 1
+    }
+    button.onclick = () => run(id)
+    button.append(image)
+    bar.append(button)
+  }
+  return bar
+}
+
 function details(root, reading, now, select) {
   const header = element('header')
   const back = element('button', '‹')
@@ -92,7 +118,7 @@ function details(root, reading, now, select) {
   }
 }
 
-export function render(root, snapshot, selectedTool, nowSeconds, select) {
+export function render(root, snapshot, selectedTool, nowSeconds, select, menu) {
   const previous = root.querySelector('header img')?.alt
   const focused = root.querySelector(':focus')?.dataset.tool
   root.replaceChildren()
@@ -107,8 +133,9 @@ export function render(root, snapshot, selectedTool, nowSeconds, select) {
     root.querySelector('header button').focus({ preventScroll: true })
   } else {
     root.onkeydown = null
+    if (menu && snapshot.readings.length) root.append(toolbar(menu))
     for (const item of snapshot.readings) root.append(summary(item, nowSeconds, select))
-    const target = Array.from(root.children).find(card => card.dataset.tool === focused || card.querySelector('img').alt === previous)
+    const target = Array.from(root.querySelectorAll('button')).find(card => card.dataset.tool === focused || card.querySelector('img').alt === previous)
     target?.focus({ preventScroll: true })
   }
 }

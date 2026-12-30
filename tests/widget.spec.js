@@ -75,6 +75,8 @@ test.describe('app window', () => {
     first,
     theme,
     fast,
+    desktop: true,
+    taskbar: true,
     tools: [
       { tool: 'claude', selected: true, installed: true },
       { tool: 'agy', selected: true, installed: true },
@@ -195,7 +197,7 @@ test.describe('app window', () => {
     await open(page, 'widget', false, { theme: 'light', hold: true })
     await page.waitForFunction(() => window.calls.some(([cmd]) => cmd === 'picker'))
     await page.evaluate(snapshot => window.emit('usage-changed', snapshot), snapshot)
-    await expect(page.locator('.card')).toHaveCount(0)
+    await expect(page.locator('.card, .bar')).toHaveCount(0)
     await expect(page.locator('main')).toBeHidden()
     await page.evaluate(() => window.release())
     await expect(page.locator('.card')).toHaveCount(3)
@@ -211,7 +213,7 @@ test.describe('app window', () => {
 
   test('light_logos', async ({ page }) => {
     await open(page, 'widget', false, { theme: 'light' })
-    const filters = () => page.locator('img:not(.theme img)').evaluateAll(all => all.map(img => getComputedStyle(img).filter))
+    const filters = () => page.locator('img:not(.theme img, .bar img)').evaluateAll(all => all.map(img => getComputedStyle(img).filter))
     const bar = () => page.locator('.card[data-tool=codex] i').first().evaluate(node => getComputedStyle(node).backgroundImage)
     expect(await filters()).toEqual(['invert(1)', 'none', 'none'])
     expect(await bar()).toContain('rgb(28, 28, 30) 34%')
@@ -390,6 +392,49 @@ test.describe('app window', () => {
     expect(await calls(page)).not.toContain('close_popup')
     await page.keyboard.press('Escape')
     expect(await calls(page)).toContain('close_popup')
+  })
+
+  const bar = (page, name) => page.locator('.bar').getByRole('button', { name })
+  const picks = page => page.evaluate(() => window.calls.filter(([cmd]) => cmd === 'menu').map(([, args]) => args.id))
+
+  for (const label of ['widget', 'popup']) {
+    test('bar_replaces_menu_in_' + label, async ({ page }) => {
+      await open(page, label)
+      const names = ['바탕화면 위젯', '작업표시줄 위젯', '설정', '종료']
+      expect(await page.locator('.bar button').evaluateAll(all => all.map(button => button.title))).toEqual(names)
+      for (const name of names) await bar(page, name).click()
+      expect(await picks(page)).toEqual(['desktop', 'taskbar', 'settings', 'quit'])
+      await expect(page.locator('.card')).toHaveCount(3)
+      const before = (await calls(page)).length
+      await page.locator('.card').first().click({ button: 'right' })
+      expect(await calls(page)).toHaveLength(before)
+      await page.locator('.card').first().click()
+      await expect(page.locator('.bar')).toHaveCount(0)
+    })
+  }
+
+  test('bar_shows_widgets', async ({ page }) => {
+    await open(page, 'widget')
+    const pressed = async () => [await bar(page, '바탕화면 위젯').getAttribute('aria-pressed'), await bar(page, '작업표시줄 위젯').getAttribute('aria-pressed')]
+    expect(await pressed()).toEqual(['true', 'true'])
+    await page.evaluate(() => window.emit('widgets-changed', { desktop: true, taskbar: false }))
+    expect(await pressed()).toEqual(['true', 'false'])
+    // The last one on screen cannot be turned off.
+    await expect(bar(page, '바탕화면 위젯')).toBeDisabled()
+    await expect(bar(page, '작업표시줄 위젯')).toBeEnabled()
+    await page.evaluate(() => window.emit('usage-changed', { revision: 9, readings: [] }))
+    await expect(page.locator('.bar')).toHaveCount(0)
+  })
+
+  test('bar_icons_line_up', async ({ page }) => {
+    await open(page, 'widget')
+    const middles = await page.locator('.bar img').evaluateAll(all => all.map(img => { const { top, height } = img.getBoundingClientRect(); return top + height / 2 }))
+    expect(new Set(middles).size).toBe(1)
+    const edges = await page.evaluate(() => {
+      const box = part => document.querySelector(part).getBoundingClientRect()
+      return [box('.bar button:first-child img').left - box('.card > img').left, box('.card aside').right - box('.bar button:last-child img').right]
+    })
+    expect(edges.map(edge => Math.abs(Math.trunc(edge)))).toEqual([0, 0])
   })
 
   test('drag_is_not_click', async ({ page }) => {
