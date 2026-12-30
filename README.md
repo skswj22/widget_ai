@@ -99,7 +99,7 @@ npx playwright test
 | `src-tauri/src/bin/` | 상태줄 보조 프로그램 |
 | `src-tauri/installer/`, `scripts/` | 설치 프로그램 설정과 빌드 |
 | `src-tauri/tests/`, `tests/` | 상태줄, 화면, 설치 프로그램 검사 |
-| `docs/` | 요구사항, 설계, 검증 기록 |
+| `docs/` | 설계, 검증 기록, 상태줄 연동 안내 |
 
 ## 알려진 제한
 
@@ -109,9 +109,7 @@ npx playwright test
 
 ## 문서
 
-- [요구사항과 조회 실증](docs/01-requirements.md)
-- [설계](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [도구 고르기 설계](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기 설계](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편 설계](docs/superpowers/specs/2026-12-30-theme-settings-design.md)
-- [구현 계획](docs/superpowers/plans/2026-12-29-widget-ai.md)
+- 설계: [전체 구성](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [설치와 Claude 연동](docs/superpowers/specs/2026-12-29-installer-claude-link-design.md), [계정 전환](docs/superpowers/specs/2026-12-29-account-reset-design.md), [도구 고르기](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편](docs/superpowers/specs/2026-12-30-theme-settings-design.md)
 - [Windows 실기 검증](docs/windows-verification.md)
 - [Claude Code 상태줄 연동](docs/claude-statusline.md)
 
