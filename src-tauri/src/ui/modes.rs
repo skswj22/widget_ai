@@ -347,7 +347,7 @@ fn work_areas(window: &WebviewWindow) -> Vec<Area> {
                     right: area.position.x + area.size.width as i32,
                     bottom: area.position.y + area.size.height as i32,
                 },
-                reach: (25. * m.scale_factor()).round() as i32,
+                reach: (20. * m.scale_factor()).round() as i32,
             }
         })
         .collect()
