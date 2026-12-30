@@ -290,19 +290,9 @@ mod tests {
         assert!(account.is_none() && limits.is_none());
     }
 
-    #[test]
-    fn codex_latest() {
-        let events = r#"{"timestamp":"2026-12-29T00:00:00Z","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"used_percent":12}}}}
-{"timestamp":"2026-12-29T00:02:00Z","payload":{"type":"token_count","rate_limits":{"limit_id":"other","primary":{"window_minutes":300,"used_percent":90}}}}
-{"timestamp":"2026-12-29T00:01:00Z","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"used_percent":34},"secondary":{"window_minutes":10080,"used_percent":18}}}}"#;
-        let (five, week) = codex::limits(events.lines(), 10);
-        assert_eq!(five.unwrap().used, 34.);
-        assert_eq!(week.unwrap().used, 18.);
-    }
-
     // Windows leaves the modified time stale while a running session keeps its file open.
     #[test]
-    fn open_session_wins_over_newer_file() {
+    fn last_event_ignores_stale_modified_time_and_long_tail() {
         let dir = tempfile::tempdir().unwrap();
         let write = |name: &str, time: &str, used: i64, age: u64| {
             let path = dir.path().join(name);
@@ -326,6 +316,6 @@ mod tests {
         };
         let open = write("open.jsonl", "2026-12-29T02:56:00Z", 100, 9000);
         let fork = write("fork.jsonl", "2026-12-29T02:06:00Z", 39, 0);
-        assert_eq!(codex::newest(vec![fork, open], 10).0.unwrap().used, 100.);
+        assert!(last_event(&open).unwrap() > last_event(&fork).unwrap());
     }
 }

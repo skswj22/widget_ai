@@ -73,41 +73,6 @@ fn windows(data: &Value, [span, used, reset]: [&str; 3], now: i64) -> Windows {
     (get(300), get(10080))
 }
 
-#[cfg(test)]
-pub(super) fn limits<'a>(lines: impl Iterator<Item = &'a str>, now: i64) -> Windows {
-    latest(lines)
-        .map(|(_, data)| windows(&data, LOGGED, now))
-        .unwrap_or_default()
-}
-
-#[cfg(test)]
-pub(super) fn newest(mut files: Vec<PathBuf>, now: i64) -> Windows {
-    files.sort_by_cached_key(|p| std::cmp::Reverse(super::last_event(p)));
-    let mut best: Option<(String, Value)> = None;
-    for file in files {
-        // Sorted by last event, so no later file can hold a newer limit.
-        let known = best
-            .as_ref()
-            .and_then(|b| chrono::DateTime::parse_from_rfc3339(&b.0).ok());
-        if known.is_some_and(|time| super::last_event(&file).is_none_or(|last| time >= last)) {
-            break;
-        }
-        let Ok(file) = fs::File::open(file) else {
-            continue;
-        };
-        let lines: Vec<_> = BufReader::new(file)
-            .lines()
-            .map_while(Result::ok)
-            .filter(|l| l.contains("\"token_count\""))
-            .collect();
-        let found = latest(lines.iter().map(String::as_str));
-        if best.as_ref().map(|b| &b.0) < found.as_ref().map(|f| &f.0) {
-            best = found;
-        }
-    }
-    best.map(|(_, data)| windows(&data, LOGGED, now))
-        .unwrap_or_default()
-}
 pub(crate) type Updates = [(i64, Option<crate::usage::model::Limit>); 2];
 
 #[derive(Default)]
@@ -298,6 +263,18 @@ mod live_tests {
             "primary":{"window_minutes":300,"used_percent":used,"resets_at":2000000000},
             "secondary":null}}})
         .to_string()
+    }
+
+    #[test]
+    fn latest_codex_record_ignores_other_limits() {
+        let first = event(1);
+        let last = event(2).replace("00:00:01", "00:00:03");
+        let other = event(3)
+            .replace("codex", "other")
+            .replace("00:00:01", "00:00:04");
+        let (_, data) =
+            latest([last.as_str(), first.as_str(), other.as_str()].into_iter()).unwrap();
+        assert_eq!(windows(&data, LOGGED, 0).0.unwrap().used, 2.);
     }
 
     #[test]
