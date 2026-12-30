@@ -35,6 +35,20 @@ impl Default for Modes {
         }
     }
 }
+impl Modes {
+    /// Whether anything is on screen. The taskbar widget waits until the tools are chosen.
+    fn shown(&self) -> bool {
+        self.desktop || (self.taskbar && self.tools.is_some())
+    }
+    /// Drops an edit that would leave nothing to click on.
+    fn edit(&mut self, edit: impl FnOnce(&mut Self)) {
+        let before = self.clone();
+        edit(self);
+        if !self.shown() {
+            *self = before;
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
@@ -111,6 +125,8 @@ fn load(path: &Path, limits: &Path) -> Modes {
         .tools
         .and_then(clean)
         .or_else(|| used.then(|| Tool::ALL.to_vec()));
+    // Versions before 1.3.0 could save both as off, and then never showed anything again.
+    modes.desktop |= !modes.taskbar;
     modes
 }
 
@@ -259,7 +275,7 @@ fn apply(app: &AppHandle) {
 }
 
 pub(super) fn change(app: &AppHandle, edit: impl FnOnce(&mut Modes)) {
-    edit(&mut app.state::<Shared>().0.lock().unwrap().modes);
+    app.state::<Shared>().0.lock().unwrap().modes.edit(edit);
     apply(app);
 }
 
@@ -671,6 +687,44 @@ mod tests {
         assert_eq!(load(&path, &limits).tools, None);
         fs::write(&limits, "{}").unwrap();
         assert_eq!(load(&path, &limits).tools, all);
+    }
+    #[test]
+    fn last_widget_stays() {
+        let shown = Modes {
+            tools: Some(vec![Tool::Agy]),
+            ..Modes::default()
+        };
+        let mut modes = shown.clone();
+        modes.edit(|m| m.taskbar = false);
+        assert!(!modes.taskbar);
+        modes.edit(|m| m.desktop = false);
+        assert!(modes.desktop);
+        let mut modes = shown;
+        modes.edit(|m| m.desktop = false);
+        assert!(!modes.desktop);
+        modes.edit(|m| m.taskbar = false);
+        assert!(modes.taskbar);
+    }
+    // The taskbar widget stays hidden until the tools are chosen.
+    #[test]
+    fn first_run_keeps_desktop() {
+        let mut modes = Modes::default();
+        modes.edit(|m| m.desktop = false);
+        assert!(modes.desktop);
+    }
+    #[test]
+    fn hidden_modes_open_desktop() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, limits) = (dir.path().join("modes.json"), dir.path().join("limits"));
+        let text = r#"{"desktop":false,"taskbar":false,"position":[1,2],"tools":["agy"]}"#;
+        fs::write(&path, text).unwrap();
+        let expected = Modes {
+            taskbar: false,
+            position: Some((1, 2)),
+            tools: Some(vec![Tool::Agy]),
+            ..Modes::default()
+        };
+        assert_eq!(load(&path, &limits), expected);
     }
     // The windows load their page before `start` runs, so an empty state would ask again.
     #[test]
