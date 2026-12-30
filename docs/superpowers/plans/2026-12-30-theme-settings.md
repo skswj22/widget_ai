@@ -120,7 +120,8 @@ test('theme_before_first_paint')   // picker 응답을 늦추고 그 사이 usag
 test('light_logos')                // 라이트에서 Codex와 .repo 로고만 filter가 invert(1), Claude와 Antigravity는 none
                                    // Codex 카드 막대의 --accent가 라이트에서 글자색, 다크에서 흰색
 test('themes_readable')            // 두 테마의 평소, 상세, 설정 화면에서 보이는 모든 글자와 바탕의 명암비가 4.5 이상
-                                   // 장식인 .grip과 누를 수 없는 버튼은 뺀다
+                                   // 고르지 않은 도구(.off)는 일부러 흐리게 하므로 3 이상. 장식인 .grip과 누를 수 없는 버튼은 뺀다
+test('empty_window_keeps_size')    // 최초 실행의 팝업처럼 readings가 []이면 usage-changed를 받아도 set_size를 부르지 않는다
 ```
 
 - [ ] **Step 2: 실패 확인.** `cargo test ... ui::modes`는 컴파일 실패, `npx playwright test -g "theme|light"`는 실패.
@@ -140,7 +141,8 @@ test('themes_readable')            // 두 테마의 평소, 상세, 설정 화�
 | `--on-green` | `#000` | `#fff` |
 
   - `#d4d4d4`, `#ccc`, `#bbb`는 다크에서 지금 값을 유지하고 라이트에서는 `--dim`과 같은 값을 쓴다. `view.js`의 Codex 강조색은 `var(--text)`로 바꾼다.
-  - 첫 화면: `main:empty { display: none }`을 넣는다. `main.js`의 `start`는 `theme-changed`를 듣기 시작한 뒤 `picker`를 받아 `applyTheme`을 부르고, 그다음에 나머지 이벤트를 듣고 `snapshot`을 그린다. 팝업도 `picker`를 받지만 `first`는 지금처럼 무시한다.
+  - 첫 화면: `main:empty { display: none }`을 넣는다. `main.js`의 `start`는 `theme-changed`를 듣기 시작한 뒤 `picker`를 받아 `applyTheme`을 부르고, 그다음에 나머지 이벤트를 듣고 `snapshot`을 그린다. 팝업도 `picker`를 받지만 `first`는 지금처럼 무시한다. 빈 화면은 높이가 0이므로 `redraw`는 높이가 0이면 창 크기를 바꾸지 않는다.
+  - 고르지 않은 도구의 흐림은 다크에서 지금 값(`opacity: .55`)을 유지하고 라이트에서는 `.75`로 한다.
   - 설정 화면: `footer`를 `grid-template-columns: 1fr auto 1fr`로 바꾸고 가운데에 해와 달 버튼을 둔다. 이름은 `aria-label="라이트 모드"`, `"다크 모드"`다. 누르면 `setTheme`만 부르고, 표시는 `theme-changed`를 받아 바꾼다. 고르지 않은 아이콘은 흐리게 하고, 라이트에서는 아이콘을 반전한다.
 - [ ] **Step 4: 통과 확인.** `npx playwright test`, `cargo test`, `cargo clippy --all-targets -- -D warnings` 모두 PASS. `settings_line_up`에 `.theme img`와 `.done`의 비교를 더해 0px인지 본다.
 - [ ] **Step 5: 두 테마의 세 화면을 캡처해 설계 시안과 비교한다.**
