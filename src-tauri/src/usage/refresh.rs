@@ -345,6 +345,7 @@ fn claude_limits(
     crate::claude::statusline::location()
         .map(|path| {
             crate::claude::statusline::read_since(&path, now, state.changed_at[index(Tool::Claude)])
+                .map_or((None, None), |saved| (saved.five, saved.week))
         })
         .unwrap_or_default()
 }

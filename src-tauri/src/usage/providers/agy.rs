@@ -7,13 +7,10 @@ pub(super) fn account() -> Option<Identity> {
     identity(status.split_whitespace().find(|s| s.contains('@'))?, None)
 }
 
-pub(super) fn limits(data: &Value, now: i64) -> Windows {
-    let Some(groups) = data["command"]["data"]["groups"].as_array() else {
-        return (None, None);
-    };
-    let Some(group) = groups.iter().find(|g| g["name"] == "Gemini Models") else {
-        return (None, None);
-    };
+/// `None` when the reply holds no limit at all.
+pub(super) fn limits(data: &Value, now: i64) -> Option<Windows> {
+    let groups = data["command"]["data"]["groups"].as_array()?;
+    let group = groups.iter().find(|g| g["name"] == "Gemini Models")?;
     let get = |window: &str| {
         let bucket = group["buckets"]
             .as_array()?
@@ -26,5 +23,6 @@ pub(super) fn limits(data: &Value, now: i64) -> Windows {
             .map(|t| t.timestamp());
         valid_limit((1. - remaining) * 100., reset, now)
     };
-    (get("5h"), get("weekly"))
+    let found = (get("5h"), get("weekly"));
+    (found.0.is_some() || found.1.is_some()).then_some(found)
 }

@@ -119,6 +119,7 @@ fn json(program: &str, args: &[&str]) -> Option<Value> {
 }
 
 pub(crate) fn collect_with_identity(tool: Tool, now: i64) -> (Reading, Option<u64>) {
+    let time = || chrono::Utc::now().timestamp();
     let mut key = None;
     let mut reading = Reading::empty(tool);
     let mut live = None;
@@ -139,18 +140,25 @@ pub(crate) fn collect_with_identity(tool: Tool, now: i64) -> (Reading, Option<u6
             &account.account,
         ));
     }
-    (reading.five, reading.week) = match tool {
-        Tool::Codex => live.unwrap_or_default(),
-        Tool::Claude => crate::claude::statusline::location()
-            .map(|path| {
-                claude::refresh(&path);
-                crate::claude::statusline::read_limits(&path, chrono::Utc::now().timestamp())
-            })
-            .unwrap_or_default(),
-        Tool::Agy => json("agy", &["usage", "--json"])
-            .map(|data| agy::limits(&data, now))
-            .unwrap_or_default(),
+    let limits = match tool {
+        Tool::Codex => live,
+        Tool::Claude => {
+            let path = crate::claude::statusline::location();
+            reading.failed = !path.as_deref().is_some_and(claude::refresh);
+            path.and_then(|path| crate::claude::statusline::read_since(&path, time(), 0))
+                .map(|saved| {
+                    reading.checked_at = Some(saved.at);
+                    (saved.five, saved.week)
+                })
+        }
+        Tool::Agy => json("agy", &["usage", "--json"]).and_then(|data| agy::limits(&data, now)),
     };
+    if tool != Tool::Claude {
+        reading.failed = limits.is_none();
+        reading.checked_at = limits.is_some().then(time);
+    }
+    reading.failed |= key.is_none();
+    (reading.five, reading.week) = limits.unwrap_or_default();
     (reading, key)
 }
 pub(crate) fn jsonl_files(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -238,10 +246,12 @@ mod tests {
             {"name":"Claude and GPT models","buckets":[{"window":"5h","remaining_fraction":0.2}]},
             {"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":1.0},{"window":"weekly","remaining_fraction":0.72}]}
         ]}}});
-        let (five, week) = agy::limits(&data, 10);
+        let (five, week) = agy::limits(&data, 10).unwrap();
         assert_eq!(five.unwrap().used, 0.);
         assert!((week.unwrap().used - 28.).abs() < 0.001);
-        assert!(agy::limits(&serde_json::Value::Null, 10).0.is_none());
+        assert!(agy::limits(&serde_json::Value::Null, 10).is_none());
+        let empty = serde_json::json!({"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[]}]}}});
+        assert!(agy::limits(&empty, 10).is_none());
     }
 
     #[test]

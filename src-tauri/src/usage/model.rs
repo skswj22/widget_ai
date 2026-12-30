@@ -40,6 +40,10 @@ pub struct Reading {
     pub five: Option<Limit>,
     pub week: Option<Limit>,
     pub tokens: Option<Daily>,
+    /// When the limits were last known to be right.
+    pub checked_at: Option<i64>,
+    /// Whether the last query for the limits failed.
+    pub failed: bool,
 }
 
 impl Reading {
@@ -51,6 +55,8 @@ impl Reading {
             five: None,
             week: None,
             tokens: None,
+            checked_at: None,
+            failed: false,
         }
     }
 }

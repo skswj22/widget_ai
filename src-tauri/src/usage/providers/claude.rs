@@ -26,11 +26,11 @@ pub(super) fn account() -> Option<Identity> {
 }
 
 /// Asks for the account's limits with the local /usage command, which includes other devices.
-/// On failure the last values from the status line stay in place.
-pub(super) fn refresh(path: &Path) {
+/// On failure the last values from the status line stay in place and it returns false.
+pub(super) fn refresh(path: &Path) -> bool {
     let now = chrono::Utc::now().timestamp();
     if now < NEXT.load(Ordering::Relaxed) {
-        return;
+        return false;
     }
     // Without user settings no hooks or plugins start. The model and tool limits only matter if
     // the command were ever taken for a prompt.
@@ -54,14 +54,15 @@ pub(super) fn refresh(path: &Path) {
     if reply.as_ref().is_some_and(|r| r["num_turns"] != 0) {
         // It reached the model and spent usage. Never ask again in this run.
         NEXT.store(i64::MAX, Ordering::Relaxed);
-        return;
+        return false;
     }
     let now = chrono::Utc::now().timestamp();
     match reply.and_then(|r| limits(&r, now)) {
-        Some((five, week)) => {
-            let _ = statusline::store(path, now, five, week);
+        Some((five, week)) => statusline::store(path, now, five, week).is_ok(),
+        None => {
+            NEXT.store(now + RETRY, Ordering::Relaxed);
+            false
         }
-        None => NEXT.store(now + RETRY, Ordering::Relaxed),
     }
 }
 

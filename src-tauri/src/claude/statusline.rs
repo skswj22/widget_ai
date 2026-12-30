@@ -10,10 +10,10 @@ use std::{
 };
 
 #[derive(Serialize, Deserialize)]
-struct Observed {
-    at: i64,
-    five: Option<Limit>,
-    week: Option<Limit>,
+pub(crate) struct Observed {
+    pub(crate) at: i64,
+    pub(crate) five: Option<Limit>,
+    pub(crate) week: Option<Limit>,
 }
 
 pub fn location() -> Option<PathBuf> {
@@ -44,8 +44,13 @@ pub fn save_limits(path: &Path, input: &[u8], now: i64) -> io::Result<()> {
     if five.is_none() && week.is_none() {
         return Ok(());
     }
-    let (old_five, old_week) = read_limits(path, now);
-    store(path, now, newer(old_five, five), newer(old_week, week))
+    let old = read_limits(path, now);
+    let new = (newer(old.0, five), newer(old.1, week));
+    // A repeated value says nothing new, so it keeps the time it was first seen.
+    if new == old {
+        return Ok(());
+    }
+    store(path, now, new.0, new.1)
 }
 
 /// An idle session may repeat an old value. Usage only grows until the window resets.
@@ -79,20 +84,19 @@ pub fn store(path: &Path, now: i64, five: Option<Limit>, week: Option<Limit>) ->
 }
 
 pub fn read_limits(path: &Path, now: i64) -> (Option<Limit>, Option<Limit>) {
-    read_since(path, now, 0)
+    read_since(path, now, 0).map_or((None, None), |o| (o.five, o.week))
 }
-pub(crate) fn read_since(path: &Path, now: i64, after: i64) -> (Option<Limit>, Option<Limit>) {
-    let Some(data) = fs::read(path)
-        .ok()
-        .and_then(|s| serde_json::from_slice::<Observed>(&s).ok())
-    else {
-        return (None, None);
-    };
+
+/// What was stored after `after`, without the limits that have been reset since.
+pub(crate) fn read_since(path: &Path, now: i64, after: i64) -> Option<Observed> {
+    let mut data: Observed = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     if data.at > now || data.at <= after {
-        return (None, None);
+        return None;
     }
     let checked = |limit: Option<Limit>| limit.and_then(|v| valid_limit(v.used, v.reset_at, now));
-    (checked(data.five), checked(data.week))
+    data.five = checked(data.five);
+    data.week = checked(data.week);
+    Some(data)
 }
 
 pub fn forward(
@@ -206,6 +210,22 @@ mod tests {
         assert_eq!(read_limits(&path, 4).0, limit(2., 19000));
         store(&path, 5, limit(1., 1000), None).unwrap();
         assert_eq!(read_limits(&path, 5), (limit(1., 1000), None));
+    }
+    #[test]
+    fn repeated_value_keeps_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("limits.json");
+        let save = |used: i64, now| {
+            let input = format!(
+                r#"{{"rate_limits":{{"five_hour":{{"used_percentage":{used},"resets_at":1000}}}}}}"#
+            );
+            save_limits(&path, input.as_bytes(), now).unwrap();
+            read_since(&path, now, 0).unwrap().at
+        };
+        assert_eq!(
+            [save(40, 1), save(40, 5), save(39, 6), save(41, 7)],
+            [1, 1, 1, 7]
+        );
     }
     #[test]
     fn forward_quoted_command() {
