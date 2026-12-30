@@ -1,11 +1,10 @@
-; Stand-in for the installer Tauri generates: same order of hooks, no registry or shortcuts.
+; Stand-in for the installer Tauri generates: same order of hooks and defines, no shortcuts.
+; The registry key it uses is a temporary one from installer.ps1.
 Unicode true
 RequestExecutionLevel user
 !include MUI2.nsh
 !include FileFunc.nsh
 !include LogicLib.nsh
-!define PRODUCTNAME "widget_ai"
-!define MAINBINARYNAME "app"
 Name "widget hook test"
 
 !ifdef STUB
@@ -26,6 +25,9 @@ Name "widget hook test"
   !macro CheckIfAppIsRunning path name
   !macroend
   !include "${HOOKS}"
+  ; Tauri defines these after the hooks too, so a function in the hooks cannot use them.
+  !define PRODUCTNAME "widget_ai"
+  !define MAINBINARYNAME "app"
   Var UpdateMode
   Var DeleteAppDataCheckboxState
   OutFile "${OUT}\setup.exe"
@@ -45,6 +47,12 @@ Name "widget hook test"
       FileWrite $1 $INSTDIR
       FileClose $1
       Abort
+    ${EndIf}
+    ${GetOptions} $0 "/REPLACE" $1
+    ${IfNot} ${Errors}
+      ; The window opens, then the user lets the previous version be uninstalled first.
+      Call WidgetDefaultDirectory
+      DeleteRegValue HKCU "${WIDGET_RUN_KEY}" "widget_ai"
     ${EndIf}
   FunctionEnd
 

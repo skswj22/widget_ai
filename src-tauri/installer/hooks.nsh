@@ -6,8 +6,16 @@
     StrCpy $INSTDIR "$LOCALAPPDATA\Programs\widget_ai"
   ${EndIf}
 !macroend
+; Uninstalling the previous version first deletes its startup entry. This runs before that, so
+; remember the entry here and write it again for the folder that was installed.
+!ifndef WIDGET_RUN_KEY
+  !define WIDGET_RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!endif
+Var WidgetAutostart
 Function WidgetDefaultDirectory
   !insertmacro WIDGET_DEFAULT_DIRECTORY
+  ; PRODUCTNAME is not defined yet at this point of the generated installer.
+  ReadRegStr $WidgetAutostart HKCU "${WIDGET_RUN_KEY}" "widget_ai"
 FunctionEnd
 
 ; Claude Code starts the helper for every status line update. A running program cannot be
@@ -40,6 +48,9 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ${If} $WidgetAutostart != ""
+    WriteRegStr HKCU "${WIDGET_RUN_KEY}" "widget_ai" '"$INSTDIR\${MAINBINARYNAME}.exe"'
+  ${EndIf}
   ClearErrors
   ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --finish-install' $0
   ${If} ${Errors}

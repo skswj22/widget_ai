@@ -13,17 +13,18 @@ if ($LASTEXITCODE -ne 0) { throw 'Cargo 대상 폴더를 확인할 수 없습니
 $release = Join-Path $target 'release'
 $files = @('widget_ai.exe', 'widget-statusline.exe')
 if ($Mode -eq 'Hooks') {
-    # Runs the real hooks in a stand-in installer. It only touches a temporary folder.
+    # Runs the real hooks in a stand-in installer. It only touches a temporary folder and registry key.
     $nsis = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'tauri') -Filter 'NSIS*' -Directory |
         ForEach-Object { Join-Path $_.FullName 'makensis.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (!$nsis) { throw '먼저 npm run build:installer로 NSIS를 준비하세요.' }
     $dir = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('widget-hooks-' + [guid]::NewGuid()))).FullName
+    $runKey = 'Software\widget_ai-hooks-' + [guid]::NewGuid()
     try {
         $nsi = Join-Path $PSScriptRoot 'hooks.nsi'
         $hooks = Join-Path $project 'src-tauri/installer/hooks.nsh'
         & $nsis /V1 /INPUTCHARSET UTF8 "/DHOOKS=$hooks" "/DOUT=$dir" '/DSTUB' $nsi
         if ($LASTEXITCODE -ne 0) { throw '모의 앱 컴파일 실패' }
-        & $nsis /V1 /INPUTCHARSET UTF8 "/DHOOKS=$hooks" "/DOUT=$dir" $nsi
+        & $nsis /V1 /INPUTCHARSET UTF8 "/DHOOKS=$hooks" "/DOUT=$dir" "/DWIDGET_RUN_KEY=$runKey" $nsi
         if ($LASTEXITCODE -ne 0) { throw '설치 훅 컴파일 실패' }
         $log = Join-Path $dir 'calls.log'
         $app = Join-Path $dir 'app'
@@ -81,7 +82,21 @@ if ($Mode -eq 'Hooks') {
         Start-Process $setup -ArgumentList '/S /DEFAULTDIR' -Wait
         if ((Get-Content "$dir/default.txt") -ne (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\widget_ai')) { throw 'default_directory 실패' }
         Write-Output 'default_directory: 통과'
-    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+        function Test-Autostart([string]$name, [string]$before, [string]$flags, [string]$after) {
+            $null = New-Item "HKCU:\$runKey" -Force
+            if ($before) { Set-ItemProperty "HKCU:\$runKey" 'widget_ai' $before }
+            Start-Process $setup -ArgumentList "/S $flags /D=$app" -Wait
+            $actual = (Get-Item "HKCU:\$runKey").GetValue('widget_ai')
+            if ("$actual" -ne $after) { throw "$name 실패: '$actual'" }
+            Write-Output "${name}: 통과"
+        }
+        Test-Autostart 'silent_update_leaves_autostart' '"C:\Old\app.exe"' '' '"C:\Old\app.exe"'
+        Test-Autostart 'replace_keeps_autostart_off' '' '/REPLACE' ''
+        Test-Autostart 'replace_keeps_autostart' '"C:\Old\app.exe"' '/REPLACE' "`"$app\app.exe`""
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+        Remove-Item "HKCU:\$runKey" -Recurse -ErrorAction SilentlyContinue
+    }
     return
 }
 if (!$Installer) {
