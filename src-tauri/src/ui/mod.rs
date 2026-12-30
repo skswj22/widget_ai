@@ -1,3 +1,4 @@
+pub mod instance;
 pub mod magnet;
 pub mod modes;
 pub mod placement;

@@ -1,4 +1,7 @@
 pub fn run() {
+    let Some(instance) = ui::instance::claim("Local\\com.skswj22.widgetai") else {
+        return;
+    };
     tauri::Builder::default()
         .manage(usage::refresh::Shared::default())
         .manage(ui::Mini::default())
@@ -13,10 +16,15 @@ pub fn run() {
         ])
         .on_menu_event(|app, event| ui::modes::on_menu(app, event.id().as_ref()))
         .on_window_event(ui::modes::on_window_event)
-        .setup(|app| {
+        .setup(move |app| {
+            let handle = app.handle().clone();
             ui::modes::start(app.handle())?;
             ui::start(app.handle().clone());
             usage::refresh::start(app.handle());
+            instance.on_repeat(move || {
+                let app = handle.clone();
+                let _ = handle.run_on_main_thread(move || ui::modes::show(&app));
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

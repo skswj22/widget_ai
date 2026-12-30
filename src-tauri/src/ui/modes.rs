@@ -410,6 +410,19 @@ fn show_popup(popup: &WebviewWindow) {
     activate(popup);
 }
 
+/// Runs on the main thread, after the user starts the app again.
+pub fn show(app: &AppHandle) {
+    let desktop = app.state::<Shared>().modes().desktop;
+    let label = if desktop { "widget" } else { "popup" };
+    if let Some(window) = app.get_webview_window(label) {
+        if desktop {
+            activate(&window);
+        } else {
+            show_popup(&window);
+        }
+    }
+}
+
 fn open_settings(app: &AppHandle) {
     let (Some(widget), Some(popup)) = (
         app.get_webview_window("widget"),
