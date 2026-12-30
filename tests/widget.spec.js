@@ -77,6 +77,7 @@ test.describe('app window', () => {
     fast,
     desktop: true,
     taskbar: true,
+    pinned: false,
     tools: [
       { tool: 'claude', selected: true, installed: true },
       { tool: 'agy', selected: true, installed: true },
@@ -453,10 +454,12 @@ test.describe('app window', () => {
   for (const label of ['widget', 'popup']) {
     test('bar_replaces_menu_in_' + label, async ({ page }) => {
       await open(page, label)
-      const names = ['바탕화면 위젯', '작업표시줄 위젯', '설정', '종료']
+      // The popup is always on top, so only the desktop widget has a pin.
+      const pin = label === 'widget'
+      const names = ['바탕화면 위젯', '작업표시줄 위젯', ...pin ? ['항상 위'] : [], '설정', '종료']
       expect(await page.locator('.bar button').evaluateAll(all => all.map(button => button.title))).toEqual(names)
       for (const name of names) await bar(page, name).click()
-      expect(await picks(page)).toEqual(['desktop', 'taskbar', 'settings', 'quit'])
+      expect(await picks(page)).toEqual(['desktop', 'taskbar', ...pin ? ['pinned'] : [], 'settings', 'quit'])
       await expect(page.locator('.card')).toHaveCount(3)
       const before = (await calls(page)).length
       await page.locator('.card').first().click({ button: 'right' })
@@ -470,11 +473,16 @@ test.describe('app window', () => {
     await open(page, 'widget')
     const pressed = async () => [await bar(page, '바탕화면 위젯').getAttribute('aria-pressed'), await bar(page, '작업표시줄 위젯').getAttribute('aria-pressed')]
     expect(await pressed()).toEqual(['true', 'true'])
-    await page.evaluate(() => window.emit('widgets-changed', { desktop: true, taskbar: false }))
+    await page.evaluate(() => window.emit('widgets-changed', { desktop: true, taskbar: false, pinned: false }))
     expect(await pressed()).toEqual(['true', 'false'])
     // The last one on screen cannot be turned off.
     await expect(bar(page, '바탕화면 위젯')).toBeDisabled()
     await expect(bar(page, '작업표시줄 위젯')).toBeEnabled()
+    await expect(bar(page, '항상 위')).toHaveAttribute('aria-pressed', 'false')
+    await page.evaluate(() => window.emit('widgets-changed', { desktop: true, taskbar: false, pinned: true }))
+    await expect(bar(page, '항상 위')).toHaveAttribute('aria-pressed', 'true')
+    await expect(bar(page, '항상 위')).toBeEnabled()
+    await expect(bar(page, '바탕화면 위젯')).toBeDisabled()
     await page.evaluate(() => window.emit('usage-changed', { revision: 9, readings: [] }))
     await expect(page.locator('.bar')).toHaveCount(0)
   })

@@ -94,8 +94,10 @@ async function start() {
     } else if (selected) select(null)
     else if (popup) invoke('close_popup').catch(console.error)
   })
+  // The popup is always on top, so it has no pin.
+  const showState = ({ desktop, taskbar, pinned }) => { shown = popup ? { desktop, taskbar } : { desktop, taskbar, pinned } }
   await listen('widgets-changed', event => {
-    shown = event.payload
+    showState(event.payload)
     redraw()
   })
   await listen('update-found', event => {
@@ -107,7 +109,7 @@ async function start() {
   // Nothing may be drawn before this, or a light widget would start out dark.
   const saved = await invoke('picker')
   applyTheme(saved.theme)
-  shown = { desktop: saved.desktop, taskbar: saved.taskbar }
+  showState(saved)
   version = saved.update
   await listen('popup-closed', () => { if (popup) closeSettings() })
   await listen('tools-chosen', () => { if (picker) closeSettings() })

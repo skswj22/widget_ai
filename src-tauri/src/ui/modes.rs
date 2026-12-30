@@ -35,18 +35,22 @@ pub struct Modes {
     pub theme: Theme,
     /// Whether each tool is also read its own faster way. `None` until `adopt_link`.
     pub fast: Option<bool>,
+    /// Keeps the desktop widget above other windows.
+    pub pinned: bool,
 }
-/// Which widgets are on, for the buttons above the cards.
+/// What is on, for the buttons above the cards.
 #[derive(Clone, Serialize)]
 pub(super) struct Widgets {
     desktop: bool,
     taskbar: bool,
+    pinned: bool,
 }
 impl From<&Modes> for Widgets {
     fn from(modes: &Modes) -> Self {
         Self {
             desktop: modes.desktop,
             taskbar: modes.taskbar,
+            pinned: modes.pinned,
         }
     }
 }
@@ -60,6 +64,7 @@ impl Default for Modes {
             tools: None,
             theme: Theme::Dark,
             fast: None,
+            pinned: false,
         }
     }
 }
@@ -292,6 +297,7 @@ fn apply(app: &AppHandle) {
         let _ = controls.taskbar.set_checked(modes.taskbar);
     }
     if let Some(widget) = app.get_webview_window("widget") {
+        let _ = widget.set_always_on_top(modes.pinned);
         if modes.desktop {
             place_desktop(&widget);
             let _ = widget.show();
@@ -368,6 +374,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "desktop" => change(app, |m| m.desktop = !m.desktop),
         "taskbar" => change(app, |m| m.taskbar = !m.taskbar),
+        "pinned" => change(app, |m| m.pinned = !m.pinned),
         "settings" => open_settings(app),
         "quit" => {
             app.state::<Shared>().flush();
@@ -525,7 +532,7 @@ pub fn close_popup(app: AppHandle) {
     hide_popup(&app)
 }
 
-/// The buttons above the cards do the same as the menu of the tray icon.
+/// The buttons above the cards. All but the pin are also in the menu of the tray icon.
 #[tauri::command]
 pub fn menu(app: AppHandle, id: String) {
     on_menu(&app, &id)
@@ -696,6 +703,7 @@ mod tests {
             tools: Some(vec![Tool::Agy, Tool::Codex]),
             theme: Theme::Light,
             fast: Some(true),
+            pinned: true,
         };
         save(&path, &modes).unwrap();
         assert_eq!(load(&path, &limits), modes);
@@ -728,6 +736,7 @@ mod tests {
         let old = load(&path, &limits);
         assert_eq!((old.position, old.edges), (Some((1782, 1129)), FREE));
         assert_eq!(old.theme, Theme::Dark);
+        assert!(!old.pinned);
         fs::remove_file(&path).unwrap();
         assert_eq!(load(&path, &limits).tools, None);
         fs::write(&limits, "{}").unwrap();

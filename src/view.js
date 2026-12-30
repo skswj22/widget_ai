@@ -2,6 +2,7 @@ import gpt from './logos/gpt.svg'
 import claude from './logos/claude.svg'
 import agy from './logos/agy.svg'
 import desktop from './logos/desktop.svg'
+import pin from './logos/pin.svg'
 import quit from './logos/quit.svg'
 import settings from './logos/settings.svg'
 import taskbar from './logos/taskbar.svg'
@@ -64,10 +65,12 @@ function summary(reading, now, select) {
   return card
 }
 
-/** `shown` says which widgets are on. The last one cannot be turned off. `version` is a newer one, if any. */
+/** `shown` says what is on. The last widget cannot be turned off. Without `pinned` there is no pin. */
 function toolbar({ shown, version, run }) {
   const bar = element('nav', null, 'bar')
-  for (const [id, name, src] of [['desktop', '바탕화면 위젯', desktop], ['taskbar', '작업표시줄 위젯', taskbar], ['settings', '설정', settings], ['quit', '종료', quit]]) {
+  const items = [['desktop', '바탕화면 위젯', desktop], ['taskbar', '작업표시줄 위젯', taskbar], ['settings', '설정', settings], ['quit', '종료', quit]]
+  if ('pinned' in shown) items.splice(2, 0, ['pinned', '항상 위', pin])
+  for (const [id, name, src] of items) {
     const button = element('button')
     const image = element('img')
     image.src = src
@@ -77,7 +80,7 @@ function toolbar({ shown, version, run }) {
     button.setAttribute('aria-label', name)
     if (id in shown) {
       button.setAttribute('aria-pressed', shown[id])
-      button.disabled = shown[id] && Object.values(shown).filter(Boolean).length === 1
+      button.disabled = id !== 'pinned' && shown[id] && shown.desktop !== shown.taskbar
     }
     if (id === 'settings' && version) {
       button.className = 'new'
