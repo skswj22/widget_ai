@@ -113,6 +113,8 @@ pub(crate) type Updates = [(i64, Option<crate::usage::model::Limit>); 2];
 #[derive(Default)]
 pub(crate) struct Live {
     account: Option<u64>,
+    #[cfg(test)]
+    opened: usize,
     files: std::collections::HashMap<PathBuf, Cursor>,
     owners: std::collections::HashMap<u64, u64>,
 }
@@ -129,6 +131,10 @@ struct Cursor {
 
 impl Live {
     pub(crate) fn scan(&mut self, dir: &Path, account: u64, now: i64) -> Updates {
+        #[cfg(test)]
+        {
+            self.opened = 0;
+        }
         let initial = self.account != Some(account);
         let switched = initial && self.account.is_some();
 
@@ -145,6 +151,10 @@ impl Live {
                 };
             }
             if !cursor.blocked {
+                #[cfg(test)]
+                {
+                    self.opened += 1;
+                }
                 let _ = cursor.read(&path, initial, now, account, &mut self.owners, &mut updates);
             }
         }
@@ -197,16 +207,15 @@ impl Cursor {
                     hash.finish()
                 })
             });
-            if self
-                .owner
-                .is_some_and(|id| *owners.entry(id).or_insert(account) != account)
-            {
-                self.blocked = true;
-                return Ok(());
-            }
         }
         if initial {
             self.offset = length;
+        } else if self
+            .owner
+            .is_some_and(|id| *owners.entry(id).or_insert(account) != account)
+        {
+            self.blocked = true;
+            return Ok(());
         }
         if length == self.length {
             return Ok(());
@@ -281,10 +290,54 @@ mod live_tests {
     }
 
     #[test]
+    fn live_old_owners_do_not_claim_new_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut live = Live::default();
+        for id in ["a", "b"] {
+            let header = serde_json::json!({"payload":{"creator_account_id":id}});
+            fs::write(
+                dir.path().join(format!("{id}.jsonl")),
+                format!("{header}\n"),
+            )
+            .unwrap();
+        }
+        live.scan(dir.path(), 1, 0);
+        live.scan(dir.path(), 2, 0);
+        let header = r#"{"payload":{"creator_account_id":"b"}}"#;
+        fs::write(
+            dir.path().join("new.jsonl"),
+            format!("{header}\n{}\n", event(4)),
+        )
+        .unwrap();
+        assert_eq!(live.scan(dir.path(), 2, 0)[0].1.unwrap().used, 4.);
+    }
+
+    #[test]
+    fn live_bounded_idle_scan_finds_resumed_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut live = Live::default();
+        for i in 0..500 {
+            fs::write(dir.path().join(format!("{i:03}.jsonl")), "\n").unwrap();
+        }
+        live.scan(dir.path(), 1, 0);
+        let path = dir.path().join("499.jsonl");
+        fs::write(&path, format!("\n{}\n", event(4))).unwrap();
+        let mut found = false;
+        for _ in 0..4 {
+            found |= live.scan(dir.path(), 1, 0)[0].1.is_some();
+            assert!(live.opened <= 128);
+        }
+        assert!(found);
+        fs::write(&path, format!("\n{}\n{}\n", event(4), event(5))).unwrap();
+        assert_eq!(live.scan(dir.path(), 1, 0)[0].1.unwrap().used, 5.);
+    }
+
+    #[test]
     fn live_owner_cannot_follow_account_change() {
         let dir = tempfile::tempdir().unwrap();
         let mut live = Live::default();
         let header = r#"{"payload":{"creator_account_id":"synthetic"}}"#;
+        live.scan(dir.path(), 1, 0);
         fs::write(dir.path().join("old.jsonl"), format!("{header}\n")).unwrap();
         live.scan(dir.path(), 1, 0);
         live.scan(dir.path(), 2, 0);
