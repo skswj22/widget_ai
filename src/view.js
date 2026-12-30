@@ -43,14 +43,37 @@ function bar(limit) {
 }
 
 function percentage(limit) {
-  return element('b', limit ? Math.round(limit.used) + '%' : '—')
+  const level = limit?.used > 90 ? 'full' : limit?.used > 80 ? 'high' : null
+  return element('b', limit ? Math.round(limit.used) + '%' : '—', level)
+}
+
+function ago(seconds) {
+  const [size, unit] = seconds >= 86400 ? [86400, '일'] : seconds >= 3600 ? [3600, '시간'] : [60, '분']
+  return Math.floor(seconds / size) + unit + ' 전'
+}
+
+/** Empty while the limits are fine. One failure usually passes, so it only counts after three minutes. */
+function failure(reading, now) {
+  if (!reading.failed) return ''
+  if (!reading.five && !reading.week) return '조회 실패'
+  const age = now - reading.checked_at
+  return age > 180 ? ago(age) + ' 값' : ''
+}
+
+function checked(reading, now) {
+  const failed = failure(reading, now)
+  if (failed) return failed === '조회 실패' ? failed : '조회 실패 · ' + failed
+  if (!reading.checked_at) return '확인 중'
+  const age = now - reading.checked_at
+  return age < 60 ? '방금 확인' : ago(age) + ' 확인'
 }
 
 function summary(reading, now, select) {
   const card = element('button', null, 'card')
   card.dataset.tool = reading.tool
   card.style.setProperty('--accent', tools[reading.tool][2])
-  card.setAttribute('aria-label', tools[reading.tool][0] + ' 상세 보기')
+  const failed = failure(reading, now)
+  card.setAttribute('aria-label', tools[reading.tool][0] + ' 상세 보기' + (failed && ', ' + failed))
   card.onclick = () => select(reading.tool)
   const bars = element('aside')
   for (const [key, label] of [['five', '5H'], ['week', '1W']]) {
@@ -59,6 +82,7 @@ function summary(reading, now, select) {
     bars.append(row)
   }
   const reset = element('small')
+  if (failed) reset.append(element('span', failed))
   if (reading.plan) reset.append(element('strong', reading.plan))
   reset.append('↻ ' + ['five', 'week'].map(key => formatReset(reading[key]?.reset_at, now)).join(' / '))
   card.append(logo(reading.tool), bars, reset)
@@ -120,7 +144,7 @@ function details(root, reading, now, select) {
     row.append(element('span', label), element('b', reading.tokens?.[key]?.toLocaleString('ko-KR') ?? '—'))
     tokens.append(row)
   }
-  root.append(tokens)
+  root.append(tokens, element('p', checked(reading, now), 'checked'))
 }
 
 export function render(root, snapshot, selectedTool, nowSeconds, select, menu) {

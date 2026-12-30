@@ -68,6 +68,82 @@ test('detail_and_back', async ({ page }) => {
   await expect(page.locator('.card')).toHaveCount(3)
 })
 
+const reading = (values = {}) => ({ ...snapshot.readings[0], checked_at: now, failed: false, ...values })
+const draw = (page, item, selected = null, theme = 'dark') => page.evaluate(async ({ item, selected, now, theme }) => {
+  const { render } = await import('/src/view.js')
+  document.documentElement.dataset.theme = theme
+  render(document.querySelector('#widget'), { revision: 1, readings: [item] }, selected, now, () => {})
+}, { item, selected, now, theme })
+
+test('checked_line', async ({ page }) => {
+  const line = async values => {
+    await draw(page, reading(values), 'codex')
+    await expect(page.locator('main > :last-child')).toHaveClass('checked')
+    return page.locator('.checked').textContent()
+  }
+  const empty = { five: null, week: null, failed: true }
+  for (const [values, text] of [
+    [{ checked_at: null }, '확인 중'],
+    [{ checked_at: now - 59 }, '방금 확인'],
+    [{ checked_at: now + 5 }, '방금 확인'],
+    [{ checked_at: now - 60 }, '1분 전 확인'],
+    [{ checked_at: now - 7200 }, '2시간 전 확인'],
+    [{ checked_at: now - 86400 }, '1일 전 확인'],
+    [{ checked_at: now - 180, failed: true }, '3분 전 확인'],
+    [{ checked_at: now - 480, failed: true }, '조회 실패 · 8분 전 값'],
+    [{ checked_at: now - 480, ...empty }, '조회 실패'],
+    [{ checked_at: null, ...empty }, '조회 실패']
+  ]) expect(await line(values)).toBe(text)
+  // On the right, below the token card.
+  const [card, note] = await Promise.all(['.tokens', '.checked'].map(name => page.locator(name).boundingBox()))
+  expect(note.y).toBeGreaterThanOrEqual(card.y + card.height)
+  await expect(page.locator('.checked')).toHaveCSS('text-align', 'right')
+})
+
+test('card_shows_failure', async ({ page }) => {
+  const card = page.locator('.card')
+  for (const width of [454, 360]) {
+    await page.setViewportSize({ width, height: 480 })
+    await draw(page, reading({ checked_at: now - 9000 }))
+    await expect(card.locator('small span')).toHaveCount(0)
+    await expect(card).toHaveAttribute('aria-label', 'Codex 상세 보기')
+    const { height } = await card.boundingBox()
+    for (const [values, text] of [[{}, '8분 전 값'], [{ five: null, week: null }, '조회 실패']]) {
+      await draw(page, reading({ checked_at: now - 480, failed: true, ...values }))
+      await expect(card.locator('small span')).toHaveText(text)
+      await expect(card).toHaveAttribute('aria-label', 'Codex 상세 보기, ' + text)
+      expect((await card.boundingBox()).height).toBe(height)
+      expect((await card.locator('small span').boundingBox()).x).toBe((await card.locator('aside').boundingBox()).x)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    }
+  }
+})
+
+test('warning_colors', async ({ page }) => {
+  const style = (item, name) => item.evaluate((node, name) => getComputedStyle(node)[name], name)
+  for (const [theme, text, high, full] of [
+    ['dark', 'rgb(255, 255, 255)', 'rgb(255, 179, 71)', 'rgb(255, 98, 110)'],
+    ['light', 'rgb(28, 28, 30)', 'rgb(169, 76, 0)', 'rgb(201, 22, 60)']
+  ]) {
+    for (const [used, color, line] of [[80, text, 'none'], [80.4, high, 'dotted'], [90, high, 'dotted'], [90.1, full, 'solid'], [null, text, 'none']]) {
+      const five = used === null ? null : limit(used)
+      for (const [selected, place] of [[null, '.card b'], ['codex', '.limit b']]) {
+        await draw(page, reading({ five }), selected, theme)
+        const [number, week] = [page.locator(place).first(), page.locator(place).nth(1)]
+        expect(await style(number, 'color'), `${theme} ${used}`).toBe(color)
+        expect(await style(number, 'textDecorationLine')).toBe(line === 'none' ? 'none' : 'underline')
+        if (line !== 'none') {
+          expect(await style(number, 'textDecorationStyle')).toBe(line)
+          expect(await style(number, 'textDecorationThickness')).toBe('1px')
+          expect(await style(number, 'textUnderlineOffset')).toBe('2px')
+        }
+        expect(await style(week, 'color')).toBe(text)
+        expect(await page.locator('i').first().evaluate(node => getComputedStyle(node).backgroundImage)).toContain(text)
+      }
+    }
+  }
+})
+
 test.describe('app window', () => {
   const calls = page => page.evaluate(() => window.calls.map(([cmd]) => cmd))
 
@@ -282,7 +358,10 @@ test.describe('app window', () => {
   })
 
   test('themes_readable', async ({ page }) => {
-    await open(page, 'widget')
+    const stale = { checked_at: Math.floor(Date.now() / 1000) - 480, failed: true }
+    const [codex, claude, agy] = snapshot.readings
+    const far = used => limit(used, 9e8)
+    await open(page, 'widget', false, { readings: [{ ...codex, ...stale, five: far(85), week: far(95) }, { ...claude, ...stale, five: null }, agy] })
     // Every visible text against the nearest painted background, faded parts included.
     const poor = () => page.evaluate(() => {
       const numbers = color => color.match(/[\d.]+/g).map(Number)
