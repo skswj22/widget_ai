@@ -33,7 +33,7 @@ export function renderSettings(root, picker, { done, openRepo, setTheme, setFast
       const place = rows.indexOf(row)
       row.classList.toggle('off', place < 0)
       row.querySelector('.tag')?.remove()
-      if (place === 0 || place === 1) row.append(element('span', `작업표시줄 ${place + 1}번째 줄`, 'tag'))
+      if (place === 0 || place === 1) row.append(element('span', `작업표시줄 ${place + 1}`, 'tag'))
     }
     finish.disabled = !rows.length
   }

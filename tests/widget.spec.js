@@ -345,7 +345,7 @@ test.describe('app window', () => {
 
   test('needs_one_tool', async ({ page }) => {
     await open(page, 'widget', true)
-    await expect(page.locator('.tag')).toHaveText(['작업표시줄 1번째 줄', '작업표시줄 2번째 줄'])
+    await expect(page.locator('.tag')).toHaveText(['작업표시줄 1', '작업표시줄 2'])
     await page.getByRole('checkbox', { name: 'Codex' }).check()
     await expect(page.locator('.tag')).toHaveCount(2)
     for (const name of ['Claude', 'Antigravity', 'Codex']) await page.getByRole('checkbox', { name }).uncheck()
