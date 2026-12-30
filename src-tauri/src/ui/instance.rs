@@ -13,8 +13,10 @@ pub struct Instance(Option<OwnedHandle>);
 
 /// `None` when a widget is already running. That one is told to show itself instead.
 pub fn claim(name: &str) -> Option<Instance> {
+    // Freed after GetLastError, so nothing comes between the two calls.
+    let name = HSTRING::from(name);
     unsafe {
-        let created = CreateEventW(None, false, false, &HSTRING::from(name));
+        let created = CreateEventW(None, false, false, &name);
         let running = GetLastError() == ERROR_ALREADY_EXISTS;
         // Without the event, a second widget is still better than none.
         let Ok(event) = created else {
