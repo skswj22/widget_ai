@@ -104,13 +104,13 @@ npx playwright test
 ## 알려진 제한
 
 - Claude 한도는 `/usage`가 출력하는 영어 문장에서 읽습니다. Claude Code가 문구를 바꾸면 읽지 못할 수 있으며, 이때는 상태줄로 받은 값만 표시합니다.
-- 중복 실행을 막지 않아, 앱을 두 번 켜면 위젯도 두 개씩 나옵니다.
+- 시작 메뉴를 연 뒤 작업표시줄 위젯이 잠시 가려질 수 있습니다. 화면을 한 번 누르면 다시 보입니다.
 - 작업표시줄 자동 숨김, 125% 이상 배율, 보조 모니터, 전체화면 앱은 실제 환경에서 확인하지 못했습니다. 자세한 내용은 [검증 기록](docs/windows-verification.md)에 있습니다.
 
 ## 문서
 
 - [요구사항과 조회 실증](docs/01-requirements.md)
-- [설계](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [도구 고르기 설계](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기 설계](docs/superpowers/specs/2026-12-29-edge-snap-design.md)
+- [설계](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [도구 고르기 설계](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기 설계](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편 설계](docs/superpowers/specs/2026-12-30-theme-settings-design.md)
 - [구현 계획](docs/superpowers/plans/2026-12-29-widget-ai.md)
 - [Windows 실기 검증](docs/windows-verification.md)
 - [Claude Code 상태줄 연동](docs/claude-statusline.md)
