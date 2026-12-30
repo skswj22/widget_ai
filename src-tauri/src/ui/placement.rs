@@ -119,16 +119,17 @@ pub fn place(at: (i32, i32), edges: Edges, size: Size, area: Area) -> (i32, i32)
 }
 
 /// Fixed beside the notification area, whose left edge is `tray`. A full taskbar leaves 58px there,
-/// so the window also covers 6px of blank padding inside the buttons on both sides.
+/// so the window also covers 6px of blank padding inside the buttons on both sides. 2px more on the
+/// right are the margin behind a colored number.
 pub fn place_mini(bar: Rect, monitor: Rect, tray: i32, dpi: u32) -> Option<Rect> {
     let scale = |n: i32| (n * dpi as i32 + 48) / 96;
     let height = scale(36);
-    let right = tray + scale(6);
+    let text = tray + scale(6);
     let top = bar.top + (bar.height() - height) / 2;
     let mini = Rect {
-        left: right - scale(70),
+        left: text - scale(70),
         top,
-        right,
+        right: text + scale(2),
         bottom: top + height,
     };
     (dpi > 0 && monitor.contains(bar) && bar.contains(mini)).then_some(mini)
@@ -268,8 +269,12 @@ mod tests {
     fn fixed_beside_tray() {
         let bar = rect(0, 1392, 2560, 1440);
         let place = |tray| place_mini(bar, bar, tray, 96);
-        assert_eq!(place(2054), Some(rect(1990, 1398, 2060, 1434)));
-        assert_eq!(place(2150), Some(rect(2086, 1398, 2156, 1434)));
+        assert_eq!(place(2054), Some(rect(1990, 1398, 2062, 1434)));
+        assert_eq!(place(2150), Some(rect(2086, 1398, 2158, 1434)));
         assert!(place(0).is_none());
+        // Rounding each part on its own keeps the text where it was without the margin.
+        let bar = rect(0, 1380, 2560, 1440);
+        let scaled = place_mini(bar, bar, 2054, 120).unwrap();
+        assert_eq!((scaled.left, scaled.right), (2054 + 8 - 88, 2054 + 8 + 3));
     }
 }
