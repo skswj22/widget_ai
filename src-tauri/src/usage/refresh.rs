@@ -286,6 +286,20 @@ pub fn start(app: &AppHandle) {
         let worker = (tool, worker.thread().clone());
         shared.lock().unwrap().workers.push(worker);
     }
+    if let Some((_, agy)) = shared
+        .lock()
+        .unwrap()
+        .workers
+        .iter()
+        .find(|(t, _)| *t == Tool::Agy)
+        .cloned()
+    {
+        let state = shared.clone();
+        crate::usage::agy_watch::start(
+            move || state.lock().unwrap().tools.contains(&Tool::Agy),
+            agy,
+        );
+    }
     let handle = app.clone();
     std::thread::spawn(move || {
         let mut live = providers::codex::Live::default();
