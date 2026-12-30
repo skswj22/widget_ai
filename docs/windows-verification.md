@@ -13,10 +13,12 @@ Windows 11 Pro(빌드 26300), 2560×1440 모니터 1대, 배율 100%. Codex 0.18
 | `cargo fmt --check` | 통과 |
 | `cargo clippy --all-targets -- -D warnings` | 통과 |
 | `cargo test` | 84개 통과(Codex 실시간 반영) |
-| `npx playwright test` | 23개 통과(Codex 실시간 반영) |
+| `npx playwright test` | 23개 통과(1.3.0) |
 | `npm run tauri build` | `widget_ai.exe`와 `widget-statusline.exe` 생성 |
 
 ## Codex 실시간 반영
+
+이 작업의 최종 검사는 `rust.ps1`로 진행했다. 화면 테스트는 통합 검수에서 확인한다.
 
 2026-12-30 실제 세션을 1초마다 읽는 임시 Rust 프로그램으로 기록 시각부터 감지까지 321, 517, 579ms를 측정했다. 30회 탐색은 약 2.5~23.4ms였다. 화면 표시까지의 시간과 CPU·메모리는 측정하지 않았다.
 
