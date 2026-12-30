@@ -59,44 +59,29 @@ function closeSettings() {
   select(null)
 }
 
-const showMenu = () => invoke('show_menu').catch(console.error)
-
-// Cards fill the window, so one press can be a click, a drag of the window, or a long press for the menu.
-function enablePress(popup) {
-  let press = null
-  let held = false
+// Cards fill the window, so a drag may start on one. A press that stays put is still a click.
+function enableDrag() {
+  let from = null
   document.addEventListener('pointerdown', event => {
-    held = false
     // Dragging a row in the settings changes the order instead.
-    const own = event.button === 0 && !event.target.closest('.tool')
-    press = own ? { x: event.screenX, y: event.screenY, at: event.timeStamp } : null
+    const moves = event.button === 0 && !event.target.closest('.tool')
+    from = moves ? [event.screenX, event.screenY] : null
   })
+  document.addEventListener('pointerup', () => { from = null })
   document.addEventListener('pointermove', event => {
-    if (!press || Math.hypot(event.screenX - press.x, event.screenY - press.y) < 5) return
-    press = null
-    if (!popup) getCurrentWindow().startDragging().catch(console.error)
-  })
-  // An open menu would take the release as a choice, so it waits for that.
-  document.addEventListener('pointerup', event => {
-    held = !!press && !picker && event.timeStamp - press.at >= 600
-    press = null
-    if (held) showMenu()
-  })
-  document.addEventListener('click', event => {
-    if (held) event.stopPropagation()
-    held = false
-  }, true)
-  // Besides the right button and the keyboard, some touch screens send this for a long press too.
-  document.addEventListener('contextmenu', event => {
-    event.preventDefault()
-    press = null
-    if (!held) showMenu()
+    if (!from || Math.hypot(event.screenX - from[0], event.screenY - from[1]) < 5) return
+    from = null
+    getCurrentWindow().startDragging().catch(console.error)
   })
 }
 
 async function start() {
   const popup = getCurrentWindow().label === 'popup'
-  enablePress(popup)
+  if (!popup) enableDrag()
+  document.addEventListener('contextmenu', event => {
+    event.preventDefault()
+    invoke('show_menu').catch(console.error)
+  })
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return
     if (picker) {
