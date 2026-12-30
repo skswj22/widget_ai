@@ -63,6 +63,13 @@ h2 { margin: 0 0 14px }
 .off .name, .off img { opacity: .55 }
 [data-theme=light] :is(.off .name, .off img) { opacity: .75 }
 .tag { padding: 2px 7px; line-height: 16px; border: 1px solid color-mix(in srgb, var(--green) 33%, transparent); border-radius: 7px; color: var(--green); font-size: 11px }
+.link { display: flex; align-items: center; height: 40px; padding: 0 12px; background: var(--card); border-radius: 14px }
+.link input { appearance: none; display: flex; width: 34px; height: 20px; margin: 0; padding: 2px; border-radius: 10px; background: var(--track); cursor: pointer }
+.link input::before { content: ""; width: 16px; border-radius: 50%; background: #fff; transition: transform .15s }
+.link input:checked { background: var(--green) }
+.link input:checked::before { transform: translateX(14px) }
+.link input:focus-visible { outline: 2px solid #4896ff; outline-offset: 2px }
+.link input:disabled { opacity: .5; cursor: default }
 .settings footer { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center }
 .repo { justify-self: start; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dim) }
 .repo:hover { color: var(--text) }

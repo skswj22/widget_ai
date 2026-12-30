@@ -45,7 +45,11 @@ function openSettings(value) {
       update(latest)
     },
     openRepo: () => invoke('open_repo').catch(console.error),
-    setTheme: theme => invoke('set_theme', { theme }).catch(console.error)
+    setTheme: theme => invoke('set_theme', { theme }).catch(console.error),
+    setLink: enabled => invoke('set_link', { enabled }).catch(error => {
+      console.error(error)
+      return !enabled
+    })
   })
   redraw()
 }

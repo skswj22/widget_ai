@@ -199,7 +199,6 @@ struct Controls {
     menu: Menu<Wry>,
     desktop: CheckMenuItem<Wry>,
     taskbar: CheckMenuItem<Wry>,
-    claude: CheckMenuItem<Wry>,
 }
 
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
@@ -221,19 +220,12 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         modes.taskbar,
         None::<&str>,
     )?;
-    let link = LinkPaths::current().and_then(|paths| link::adopt_existing(&paths));
-    let claude = CheckMenuItem::with_id(
-        app,
-        "claude-link",
-        "Claude 실시간 연동",
-        true,
-        link_checked(link),
-        None::<&str>,
-    )?;
+    // Moves a link made by an older install in another folder over to this one.
+    let _ = LinkPaths::current().and_then(|paths| link::adopt_existing(&paths));
     let settings = MenuItem::with_id(app, "settings", "설정...", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&desktop, &taskbar, &claude, &line, &settings, &quit])?;
+    let menu = Menu::with_items(app, &[&desktop, &taskbar, &line, &settings, &quit])?;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("AI 사용량")
         .menu(&menu);
@@ -245,7 +237,6 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         menu,
         desktop,
         taskbar,
-        claude,
     });
     if let Some(widget) = app.get_webview_window("widget") {
         crate::ui::magnet::attach(&widget);
@@ -269,8 +260,6 @@ fn apply(app: &AppHandle) {
     if let Some(controls) = app.try_state::<Controls>() {
         let _ = controls.desktop.set_checked(modes.desktop);
         let _ = controls.taskbar.set_checked(modes.taskbar);
-        // Linking writes the limits file, which would make an unfinished first run look finished.
-        let _ = controls.claude.set_enabled(modes.tools.is_some());
     }
     if let Some(widget) = app.get_webview_window("widget") {
         if modes.desktop {
@@ -300,53 +289,44 @@ fn link_checked(state: io::Result<LinkState>) -> bool {
     matches!(state, Ok(LinkState::Managed | LinkState::Legacy))
 }
 
-fn sync_link_menu(app: &AppHandle) {
-    let current = LinkPaths::current().and_then(|paths| link::inspect(&paths));
-    if let Some(controls) = app.try_state::<Controls>() {
-        let _ = controls.claude.set_checked(link_checked(current));
-    }
+pub(super) fn linked() -> bool {
+    link_checked(LinkPaths::current().and_then(|paths| link::inspect(&paths)))
 }
 
-fn toggle_link(app: &AppHandle) {
-    let result = LinkPaths::current().and_then(|paths| {
-        let current = link::adopt_existing(&paths)?;
-        if current == LinkState::Conflict {
-            return Ok(current);
-        }
-        link::set_enabled(&paths, current == LinkState::Off)
+/// Returns whether Claude is linked afterwards, which is not `enabled` when it failed.
+#[tauri::command(async)]
+pub fn set_link(enabled: bool) -> bool {
+    let result = LinkPaths::current().and_then(|paths| match link::adopt_existing(&paths)? {
+        LinkState::Conflict => Ok(LinkState::Conflict),
+        _ => link::set_enabled(&paths, enabled),
     });
-    sync_link_menu(app);
-    let text = match result {
-        Ok(LinkState::Managed | LinkState::Legacy) => {
-            "기존 상태줄은 그대로 유지됩니다. 반영되지 않으면 새 Claude Code 세션을 시작하십시오.".into()
-        }
-        Ok(LinkState::Off) => "실시간 연동을 해제했습니다. 사용량은 2분마다 갱신됩니다.".into(),
-        Ok(LinkState::Conflict) => {
-            "Claude 설정의 상태줄이 다른 방식으로 widget-statusline.exe를 사용하고 있어 변경하지 않았습니다. settings.json의 statusLine을 직접 수정한 뒤 다시 선택하십시오.".into()
-        }
-        Err(error) => format!("Claude 설정을 변경하지 못했습니다.\n\n{error}"),
+    let problem = match result {
+        Ok(LinkState::Conflict) => Some(
+            "Claude 설정의 상태줄이 다른 방식으로 widget-statusline.exe를 사용하고 있어 변경하지 않았습니다. settings.json의 statusLine을 직접 수정한 뒤 다시 켜십시오.".into(),
+        ),
+        Err(error) => Some(format!("Claude 설정을 변경하지 못했습니다.\n\n{error}")),
+        Ok(_) => None,
     };
-    let message: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    // The message is short lived and the UTF-16 buffer stays alive throughout the call.
-    unsafe {
-        use ::windows::{
-            Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW},
-            core::{PCWSTR, w},
-        };
-        MessageBoxW(
-            None,
-            PCWSTR(message.as_ptr()),
-            w!("Claude 실시간 연동"),
-            MB_OK | MB_ICONINFORMATION,
-        );
+    if let Some(text) = problem {
+        // The switch goes back without waiting for the user to close the message.
+        std::thread::spawn(move || alert(&text));
     }
+    linked()
+}
+
+fn alert(text: &str) {
+    use ::windows::{
+        Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW},
+        core::{HSTRING, w},
+    };
+    let style = MB_OK | MB_ICONINFORMATION;
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Claude 실시간 연동"), style) };
 }
 
 pub fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "desktop" => change(app, |m| m.desktop = !m.desktop),
         "taskbar" => change(app, |m| m.taskbar = !m.taskbar),
-        "claude-link" => toggle_link(app),
         "settings" => open_settings(app),
         "quit" => {
             app.state::<Shared>().flush();
@@ -502,7 +482,6 @@ pub fn mini_click(app: &AppHandle) {
 /// Also runs on the main thread. The popup owns the menu so the desktop widget is not raised.
 pub fn mini_menu(app: &AppHandle) {
     if let Some(popup) = app.get_webview_window("popup") {
-        sync_link_menu(app);
         let _ = popup.popup_menu(&app.state::<Controls>().menu);
     }
 }
@@ -515,7 +494,6 @@ pub fn close_popup(app: AppHandle) {
 // Async keeps the modal menu loop out of the webview callback.
 #[tauri::command(async)]
 pub fn show_menu(window: WebviewWindow) {
-    sync_link_menu(window.app_handle());
     let _ = window.popup_menu(&window.state::<Controls>().menu);
 }
 

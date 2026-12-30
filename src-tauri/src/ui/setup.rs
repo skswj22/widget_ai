@@ -15,6 +15,7 @@ pub struct Picker {
     first: bool,
     tools: Vec<Choice>,
     theme: Theme,
+    linked: bool,
 }
 
 /// Picked tools come first in their saved order. The first run picks whatever is installed.
@@ -50,12 +51,13 @@ pub fn settings_place(desktop_visible: bool, popup_visible: bool) -> Place {
 
 #[tauri::command]
 pub fn picker(state: State<'_, Shared>) -> Picker {
-    let modes = state.modes();
-    let saved = modes.tools;
+    let current = state.modes();
+    let saved = current.tools;
     Picker {
         first: saved.is_none(),
         tools: choices(saved.as_deref(), providers::installed),
-        theme: modes.theme,
+        theme: current.theme,
+        linked: modes::linked(),
     }
 }
 

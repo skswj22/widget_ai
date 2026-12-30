@@ -17,7 +17,7 @@ function icon(src) {
 }
 
 /** Lets the user pick tools and put them in order. `done` gets the picked ones from top to bottom. */
-export function renderSettings(root, picker, { done, openRepo, setTheme }) {
+export function renderSettings(root, picker, { done, openRepo, setTheme, setLink }) {
   root.replaceChildren()
   root.className = 'settings'
   root.onkeydown = null
@@ -90,6 +90,19 @@ export function renderSettings(root, picker, { done, openRepo, setTheme }) {
     list.append(row)
   }
   finish.onclick = () => done(picked().map(row => row.dataset.tool))
+  // Applied at once, unlike the tools above, which wait for `done`.
+  const live = element('label', null, 'link')
+  const toggle = element('input')
+  toggle.type = 'checkbox'
+  toggle.setAttribute('role', 'switch')
+  toggle.checked = picker.linked
+  toggle.disabled = picker.first
+  toggle.onchange = async () => {
+    toggle.disabled = true
+    toggle.checked = await setLink(toggle.checked)
+    toggle.disabled = false
+  }
+  live.append(element('span', 'Claude 실시간 연동', 'name'), toggle)
   const footer = element('footer')
   const repo = element('button', null, 'repo')
   repo.append(icon(github), element('span', 'v' + version))
@@ -105,7 +118,7 @@ export function renderSettings(root, picker, { done, openRepo, setTheme }) {
     themes.append(button)
   }
   footer.append(repo, themes, finish)
-  root.append(element('h1', '사용할 도구'), hint, list, footer)
+  root.append(element('h1', '사용할 도구'), hint, list, live, footer)
   applyTheme(document.documentElement.dataset.theme)
   refresh()
 }

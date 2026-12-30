@@ -44,7 +44,7 @@ FunctionEnd
   ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --finish-install' $0
   ${If} ${Errors}
   ${OrIf} $0 != 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "설치가 완료되었으나 Claude 실시간 연동을 다시 활성화하지 못했습니다. 위젯을 우클릭하여 Claude 실시간 연동을 선택하십시오." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "설치가 완료되었으나 Claude 실시간 연동을 다시 활성화하지 못했습니다. 위젯 설정에서 Claude 실시간 연동을 켜십시오." /SD IDOK
   ${EndIf}
 !macroend
 
