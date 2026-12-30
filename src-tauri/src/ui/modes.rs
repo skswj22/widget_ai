@@ -347,7 +347,7 @@ fn work_areas(window: &WebviewWindow) -> Vec<Area> {
                     right: area.position.x + area.size.width as i32,
                     bottom: area.position.y + area.size.height as i32,
                 },
-                gap: (16. * m.scale_factor()).round() as i32,
+                reach: (25. * m.scale_factor()).round() as i32,
             }
         })
         .collect()
@@ -545,7 +545,7 @@ mod tests {
             right: 1920,
             bottom: 1032,
         },
-        gap: 16,
+        reach: 25,
     };
     const LEFT: Area = Area {
         rect: Rect {
@@ -554,7 +554,7 @@ mod tests {
             right: 0,
             bottom: 1080,
         },
-        gap: 16,
+        reach: 25,
     };
 
     #[test]
@@ -586,38 +586,31 @@ mod tests {
         assert_eq!(restore_position(saved, FREE, SIZE, &[MAIN]), Some((0, 300)));
         let low = Some((1800, 1000));
         assert_eq!(restore_position(low, FREE, SIZE, &both), Some((1466, 792)));
-        assert_eq!(restore_position(None, FREE, SIZE, &both), Some((1450, 776)));
+        assert_eq!(restore_position(None, FREE, SIZE, &both), Some((1466, 792)));
         assert_eq!(restore_position(saved, FREE, SIZE, &[]), None);
     }
     #[test]
     fn restore_keeps_snapped_side() {
-        let area = |gap| Area {
+        let area = Area {
             rect: Rect {
                 left: 0,
                 top: 0,
                 right: 1000,
                 bottom: 800,
             },
-            gap,
+            reach: 25,
         };
         let size = |height| Size { width: 200, height };
         let corner = (Some(Side::Far), Some(Side::Far));
-        let place =
-            |saved, height, gap| restore_position(saved, corner, size(height), &[area(gap)]);
-        let saved = Some((784, 684));
-        assert_eq!(place(saved, 100, 16), saved);
-        assert_eq!(place(saved, 300, 16), Some((784, 484)));
-        assert_eq!(place(saved, 900, 16), Some((784, 0)));
-        assert_eq!(place(Some((5000, 5000)), 100, 16), saved);
-        assert_eq!(
-            restore_position(None, FREE, size(100), &[area(24)]),
-            Some((776, 676))
-        );
-        // No room for the space on both sides: still the lower right.
-        assert_eq!(
-            restore_position(None, FREE, size(780), &[area(16)]),
-            Some((784, 20))
-        );
+        let place = |saved, height| restore_position(saved, corner, size(height), &[area]);
+        let saved = Some((800, 700));
+        assert_eq!(place(saved, 100), saved);
+        assert_eq!(place(saved, 300), Some((800, 500)));
+        assert_eq!(place(saved, 900), Some((800, 0)));
+        assert_eq!(place(Some((5000, 5000)), 100), saved);
+        // Saved by 1.2.0, which kept a space of 16px.
+        assert_eq!(place(Some((784, 684)), 100), saved);
+        assert_eq!(restore_position(None, FREE, size(100), &[area]), saved);
     }
     #[test]
     fn modes_survive_restart() {

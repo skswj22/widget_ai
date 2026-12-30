@@ -38,11 +38,11 @@ pub enum Side {
 /// The sides a window is snapped to: horizontal, then vertical.
 pub type Edges = (Option<Side>, Option<Side>);
 
-/// Where windows may go on one monitor, and the space a snapped window keeps from its edge.
+/// Where windows may go on one monitor, and how close to its edge a window snaps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Area {
     pub rect: Rect,
-    pub gap: i32,
+    pub reach: i32,
 }
 impl Area {
     fn axes(self, size: Size) -> (Axis, Axis) {
@@ -53,61 +53,50 @@ impl Area {
             bottom,
         } = self.rect;
         (
-            Axis::new(left, right, size.width, self.gap),
-            Axis::new(top, bottom, size.height, self.gap),
+            Axis::new(left, right, size.width, self.reach),
+            Axis::new(top, bottom, size.height, self.reach),
         )
     }
 }
 
-/// The positions a window can take along one direction.
+/// The positions a window can take along one direction, from one edge to the other.
 struct Axis {
     low: i32,
     high: i32,
-    /// `None` when there is no room to keep the space on both sides.
-    snapped: Option<(i32, i32)>,
-    gap: i32,
+    reach: i32,
 }
 impl Axis {
-    fn new(start: i32, end: i32, length: i32, gap: i32) -> Self {
-        let (low, high) = (start, end - length);
-        let snapped = (high - gap >= low + gap).then_some((low + gap, high - gap));
+    fn new(start: i32, end: i32, length: i32, reach: i32) -> Self {
         Self {
-            low,
-            high,
-            snapped,
-            gap,
+            low: start,
+            // A window larger than the area keeps its left and top visible.
+            high: (end - length).max(start),
+            reach,
         }
     }
-    fn clamp(&self, at: i32) -> i32 {
-        at.min(self.high).max(self.low)
-    }
-    /// Past an edge the distance is negative, so the window stays snapped instead of leaving.
     fn snap(&self, at: i32) -> i32 {
-        let Some((first, last)) = self.snapped else {
-            return self.clamp(at);
-        };
-        let (near, far) = (at - first, last - at);
-        if far <= self.gap && far <= near {
-            last
-        } else if near <= self.gap {
-            first
+        let at = at.clamp(self.low, self.high);
+        let (near, far) = (at - self.low, self.high - at);
+        if far <= self.reach && far <= near {
+            self.high
+        } else if near <= self.reach {
+            self.low
         } else {
             at
         }
     }
     fn side(&self, at: i32) -> Option<Side> {
-        let (first, last) = self.snapped?;
-        if at == last {
+        if at == self.high {
             Some(Side::Far)
         } else {
-            (at == first).then_some(Side::Near)
+            (at == self.low).then_some(Side::Near)
         }
     }
     fn place(&self, at: i32, side: Option<Side>) -> i32 {
-        match (side, self.snapped) {
-            (Some(Side::Near), Some((first, _))) => first,
-            (Some(Side::Far), Some((_, last))) => last,
-            _ => self.clamp(at),
+        match side {
+            Some(Side::Near) => self.low,
+            Some(Side::Far) => self.high,
+            None => at.clamp(self.low, self.high),
         }
     }
 }
@@ -217,42 +206,40 @@ mod tests {
     fn area(width: i32) -> Area {
         Area {
             rect: rect(0, 0, width, 800),
-            gap: 16,
+            reach: 25,
         }
     }
     #[test]
     fn snaps_to_every_edge() {
         for (free, snapped) in [
-            ((32, 300), (16, 300)),
-            ((33, 300), (33, 300)),
-            ((768, 300), (784, 300)),
-            ((767, 300), (767, 300)),
-            ((400, 32), (400, 16)),
-            ((400, 668), (400, 684)),
-            ((30, 670), (16, 684)),
+            ((25, 300), (0, 300)),
+            ((26, 300), (26, 300)),
+            ((775, 300), (800, 300)),
+            ((774, 300), (774, 300)),
+            ((400, 25), (400, 0)),
+            ((400, 675), (400, 700)),
+            ((20, 680), (0, 700)),
         ] {
             assert_eq!(snap(free, SIZE, area(1000)), snapped, "{free:?}");
         }
     }
     #[test]
     fn stays_inside_past_the_edge() {
-        assert_eq!(snap((-500, 300), SIZE, area(1000)), (16, 300));
-        assert_eq!(snap((2000, 2000), SIZE, area(1000)), (784, 684));
+        assert_eq!(snap((-500, 300), SIZE, area(1000)), (0, 300));
+        assert_eq!(snap((2000, 2000), SIZE, area(1000)), (800, 700));
     }
     #[test]
     fn tight_area() {
         let x = |free, width| snap((free, 300), SIZE, area(width)).0;
-        assert_eq!([x(15, 240), x(20, 240), x(25, 240)], [16, 24, 24]);
-        assert_eq!([x(-5, 210), x(5, 210), x(30, 210)], [0, 5, 10]);
+        assert_eq!([x(15, 240), x(20, 240), x(25, 240)], [0, 40, 40]);
         assert_eq!([x(-60, 150), x(40, 150)], [0, 0]);
     }
     #[test]
     fn edges_come_from_position() {
         let at = |x, y, width| edges((x, y), SIZE, area(width));
-        assert_eq!(at(784, 684, 1000), (Some(Side::Far), Some(Side::Far)));
-        assert_eq!(at(16, 300, 1000), (Some(Side::Near), None));
-        assert_eq!(at(783, 300, 1000), (None, None));
-        assert_eq!(at(16, 300, 210), (None, None));
+        assert_eq!(at(800, 700, 1000), (Some(Side::Far), Some(Side::Far)));
+        assert_eq!(at(0, 300, 1000), (Some(Side::Near), None));
+        assert_eq!(at(799, 300, 1000), (None, None));
     }
     #[test]
     fn hidden_taskbar() {

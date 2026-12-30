@@ -87,7 +87,7 @@ unsafe fn area_at(point: POINT) -> Option<Area> {
                 right: work.right,
                 bottom: work.bottom,
             },
-            gap: (16 * dpi as i32 + 48) / 96,
+            reach: (25 * dpi as i32 + 48) / 96,
         })
     }
 }
