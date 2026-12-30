@@ -11,7 +11,8 @@ const QUIET: Duration = Duration::from_secs(2);
 const COOLDOWN: Duration = Duration::from_secs(15);
 const DISCOVER: Duration = Duration::from_secs(5);
 const HOT_LIMIT: usize = 4;
-const SWEEP_LIMIT: usize = 12;
+const PENDING_LIMIT: usize = 4;
+const MAX_OPEN: usize = 16;
 
 #[derive(Default)]
 struct Trigger {
@@ -77,6 +78,7 @@ struct Scanner {
     tracker: Tracker,
     all: Vec<PathBuf>,
     hot: Vec<PathBuf>,
+    pending: Vec<PathBuf>,
     cursor: usize,
     last_discover: Option<Instant>,
 }
@@ -86,6 +88,7 @@ impl Scanner {
         let Ok(entries) = fs::read_dir(root) else {
             self.all.clear();
             self.hot.clear();
+            self.pending.clear();
             return Vec::new();
         };
         let mut paths = Vec::new();
@@ -105,6 +108,7 @@ impl Scanner {
         }
         self.all = paths;
         self.hot.retain(|p| self.all.contains(p));
+        self.pending.retain(|p| self.all.contains(p));
         if self.cursor >= self.all.len() {
             self.cursor = 0;
         }
@@ -112,9 +116,19 @@ impl Scanner {
     }
 
     fn promote(&mut self, path: PathBuf) {
+        self.pending.retain(|p| p != &path);
         self.hot.retain(|p| p != &path);
         self.hot.insert(0, path);
         self.hot.truncate(HOT_LIMIT);
+    }
+
+    fn watch_new(&mut self, path: PathBuf) {
+        if self.hot.contains(&path) {
+            return;
+        }
+        self.pending.retain(|p| p != &path);
+        self.pending.insert(0, path);
+        self.pending.truncate(PENDING_LIMIT);
     }
 
     fn seed(&mut self, root: &Path, now: Instant) {
@@ -126,32 +140,32 @@ impl Scanner {
         self.last_discover = Some(now);
     }
 
-    /// Opens at most `HOT_LIMIT + SWEEP_LIMIT` (16) files per tick.
+    /// Opens at most `MAX_OPEN` (16) files per tick: active (`hot`), newly created (`pending`), and round-robin sweep.
     fn poll(&mut self, root: &Path, now: Instant) -> bool {
         if !self.tracker.initialized {
             self.seed(root, now);
             return false;
         }
-        let fresh = if self
+        if self
             .last_discover
             .is_none_or(|t| now.duration_since(t) >= DISCOVER)
         {
             self.last_discover = Some(now);
-            self.discover(root)
-        } else {
-            Vec::new()
-        };
+            for path in self.discover(root) {
+                self.watch_new(path);
+            }
+        }
 
         let mut batch = self.hot.clone();
-        for path in fresh {
-            if batch.len() < HOT_LIMIT + SWEEP_LIMIT && !batch.contains(&path) {
-                batch.push(path);
+        for path in &self.pending {
+            if !batch.contains(path) {
+                batch.push(path.clone());
             }
         }
 
         let total = self.all.len();
         if total > 0 {
-            let limit = (HOT_LIMIT + SWEEP_LIMIT).min(total);
+            let limit = MAX_OPEN.min(total);
             let mut steps = 0;
             while batch.len() < limit && steps < total {
                 let path = &self.all[self.cursor];
@@ -385,5 +399,51 @@ mod tests {
             found_late,
             "late transcript in empty folder was not detected"
         );
+    }
+
+    #[test]
+    fn delayed_transcript_in_new_folder_is_detected_promptly() {
+        for delay in [6_u64, 12, 20, 40] {
+            let dir = tempfile::tempdir().unwrap();
+            for i in 0..280 {
+                let p = dir
+                    .path()
+                    .join(format!("c{i:03}"))
+                    .join(".system_generated")
+                    .join("logs")
+                    .join("transcript.jsonl");
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::write(&p, "init\n").unwrap();
+            }
+            let mut scanner = Scanner::default();
+            assert!(!scanner.poll(dir.path(), at(0)));
+
+            // New conversation folder appears at t=1, but transcript.jsonl is written `delay` seconds later.
+            let logs = dir
+                .path()
+                .join("c999")
+                .join(".system_generated")
+                .join("logs");
+            fs::create_dir_all(&logs).unwrap();
+            let transcript = logs.join("transcript.jsonl");
+
+            let mut detected_at = None;
+            for t in 1..=(delay + 2) {
+                if t == delay {
+                    fs::write(&transcript, "first\n").unwrap();
+                }
+                if scanner.poll(dir.path(), at(t)) {
+                    detected_at = Some(t);
+                    break;
+                }
+            }
+            let lag = detected_at
+                .expect("new conversation transcript was not detected")
+                .saturating_sub(delay);
+            assert!(
+                lag <= 1,
+                "delay={delay}s: expected detection within 1s, took {lag}s"
+            );
+        }
     }
 }
