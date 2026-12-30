@@ -181,7 +181,7 @@ test.describe('app window', () => {
           window.calls.push([cmd, args])
           if (cmd === 'plugin:event|listen') handlers[args.event] = args
           if (cmd === 'picker') await released
-          if (['set_fast', 'set_autostart', 'check_update', 'install_update'].includes(cmd)) return new Promise((resolve, reject) => { [window.answer, window.refuse] = [resolve, reject] })
+          if (['refresh', 'set_fast', 'set_autostart', 'check_update', 'install_update'].includes(cmd)) return new Promise((resolve, reject) => { [window.answer, window.refuse] = [resolve, reject] })
           return { snapshot, picker }[cmd] ?? null
         }
       }
@@ -579,10 +579,11 @@ test.describe('app window', () => {
       await open(page, label)
       // The popup is always on top, so only the desktop widget has a pin.
       const pin = label === 'widget'
-      const names = ['바탕화면 위젯', '작업표시줄 위젯', ...pin ? ['항상 위'] : [], '설정', '종료']
+      const names = ['바탕화면 위젯', '작업표시줄 위젯', '새로고침', ...pin ? ['항상 위'] : [], '설정', '종료']
       expect(await page.locator('.bar button').evaluateAll(all => all.map(button => button.title))).toEqual(names)
       for (const name of names) await bar(page, name).click()
       expect(await picks(page)).toEqual(['desktop', 'taskbar', ...pin ? ['pinned'] : [], 'settings', 'quit'])
+      expect(await calls(page)).toContain('refresh')
       await expect(page.locator('.card')).toHaveCount(3)
       const before = (await calls(page)).length
       await page.locator('.card').first().click({ button: 'right' })
@@ -608,6 +609,58 @@ test.describe('app window', () => {
     await expect(bar(page, '바탕화면 위젯')).toBeDisabled()
     await page.evaluate(() => window.emit('usage-changed', { revision: 9, readings: [] }))
     await expect(page.locator('.bar')).toHaveCount(0)
+  })
+
+  const refreshes = async page => (await calls(page)).filter(cmd => cmd === 'refresh').length
+  const spin = button => button.locator('img').evaluate(img => {
+    const { animationName, opacity } = getComputedStyle(img)
+    return [animationName, opacity]
+  })
+
+  test('refresh_button', async ({ page }) => {
+    await open(page, 'widget')
+    const idle = bar(page, /^새로고침$/)
+    const busy = bar(page, '새로고침 중')
+    expect((await spin(idle))[0]).toBe('none')
+    await idle.press('Enter')
+    await expect(busy).toHaveAttribute('title', '새로고침 중')
+    expect((await spin(busy))[0]).toBe('spin')
+    await busy.press('Enter')
+    expect(await refreshes(page)).toBe(1)
+    await page.waitForTimeout(300)
+    // The quickest tool redraws everything while the others are still being asked.
+    await page.evaluate(snapshot => window.emit('usage-changed', { ...snapshot, revision: 2 }), snapshot)
+    await expect(busy).toBeFocused()
+    expect((await spin(busy))[0]).toBe('spin')
+    // It goes on where it was, instead of starting over.
+    expect(await busy.locator('img').evaluate(img => parseFloat(getComputedStyle(img).animationDelay))).toBeLessThan(-0.29)
+    await page.locator('.card').first().click()
+    await page.keyboard.press('Escape')
+    await expect(busy).toBeVisible()
+    await page.evaluate(() => window.answer(null))
+    await expect(idle).toBeVisible()
+    await idle.click()
+    await expect(busy).toBeVisible()
+    expect(await refreshes(page)).toBe(2)
+  })
+
+  test('refresh_recovers', async ({ page }) => {
+    await open(page, 'popup')
+    await bar(page, '새로고침').click()
+    await expect(bar(page, '새로고침 중')).toBeVisible()
+    await page.evaluate(() => window.refuse('no'))
+    await expect(bar(page, /^새로고침$/)).toBeVisible()
+  })
+
+  test('refresh_reduced_motion', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await open(page, 'widget')
+    await bar(page, '새로고침').click()
+    const busy = bar(page, '새로고침 중')
+    await busy.hover()
+    expect(await spin(busy)).toEqual(['none', '0.3'])
+    await page.mouse.move(0, 400)
+    expect(await spin(busy)).toEqual(['none', '0.3'])
   })
 
   test('bar_icons_line_up', async ({ page }) => {

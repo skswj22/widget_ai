@@ -4,6 +4,7 @@ import agy from './logos/agy.svg'
 import desktop from './logos/desktop.svg'
 import pin from './logos/pin.svg'
 import quit from './logos/quit.svg'
+import refresh from './logos/refresh.svg'
 import settings from './logos/settings.svg'
 import taskbar from './logos/taskbar.svg'
 import './widget.css'
@@ -89,11 +90,14 @@ function summary(reading, now, select) {
   return card
 }
 
-/** `shown` says what is on. The last widget cannot be turned off. Without `pinned` there is no pin. */
-function toolbar({ shown, version, run }) {
+/**
+ * `shown` says what is on. The last widget cannot be turned off. Without `pinned` there is no pin.
+ * `busy` is when the running refresh started, or 0.
+ */
+function toolbar({ shown, version, busy, run }) {
   const bar = element('nav', null, 'bar')
-  const items = [['desktop', '바탕화면 위젯', desktop], ['taskbar', '작업표시줄 위젯', taskbar], ['settings', '설정', settings], ['quit', '종료', quit]]
-  if ('pinned' in shown) items.splice(2, 0, ['pinned', '항상 위', pin])
+  const items = [['desktop', '바탕화면 위젯', desktop], ['taskbar', '작업표시줄 위젯', taskbar], ['refresh', busy ? '새로고침 중' : '새로고침', refresh], ['settings', '설정', settings], ['quit', '종료', quit]]
+  if ('pinned' in shown) items.splice(3, 0, ['pinned', '항상 위', pin])
   for (const [id, name, src] of items) {
     const button = element('button')
     const image = element('img')
@@ -109,6 +113,11 @@ function toolbar({ shown, version, run }) {
     if (id === 'settings' && version) {
       button.className = 'new'
       button.setAttribute('aria-label', name + ', 새 버전 있음')
+    }
+    if (id === 'refresh' && busy) {
+      button.className = 'busy'
+      // Every redraw makes a new icon, which goes on from where the old one was.
+      image.style.animationDelay = busy - Date.now() + 'ms'
     }
     button.onclick = () => run(id)
     button.append(image)

@@ -33,6 +33,9 @@ button:focus-visible { outline: 2px solid #4896ff; outline-offset: 2px }
 .bar .new { position: relative }
 .bar .new::after { content: ""; position: absolute; top: 1px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--green) }
 .bar [aria-pressed=false] img { opacity: .3 }
+.bar button.busy img { opacity: 1; animation: spin .8s linear infinite }
+@keyframes spin { to { rotate: 1turn } }
+@media (prefers-reduced-motion: reduce) { .bar button.busy img { animation: none; opacity: .3 } }
 .card, .panel { background: var(--card); border-radius: 16px; padding: 9px }
 .card { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 9px; align-items: center }
 .card:hover { background: var(--hover) }

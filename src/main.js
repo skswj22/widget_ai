@@ -14,7 +14,22 @@ let shown = {}
 let version = null
 let showUpdate = null
 
-const menu = id => invoke('menu', { id }).catch(console.error)
+// When the running refresh started. One turn of its icon takes as long as `spin` in the styles.
+let busy = 0
+const TURN = 800
+
+const menu = id => id === 'refresh' ? refresh() : invoke('menu', { id }).catch(console.error)
+
+async function refresh() {
+  if (busy) return
+  busy = Date.now()
+  redraw()
+  await invoke('refresh').catch(console.error)
+  // The icon finishes its turn, so even a quick answer shows.
+  await new Promise(done => setTimeout(done, TURN - (Date.now() - busy) % TURN))
+  busy = 0
+  redraw()
+}
 
 function select(tool) {
   selected = tool
@@ -24,7 +39,7 @@ function select(tool) {
 function redraw() {
   if (!picker) {
     root.className = ''
-    render(root, current, selected, Math.floor(Date.now() / 1000), select, { shown, version, run: menu })
+    render(root, current, selected, Math.floor(Date.now() / 1000), select, { shown, version, busy, run: menu })
   }
   const height = Math.ceil(root.getBoundingClientRect().height)
   // An empty window is not drawn and has no height.
