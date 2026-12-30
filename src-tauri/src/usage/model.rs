@@ -32,7 +32,7 @@ pub struct Daily {
     pub week: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Reading {
     pub tool: Tool,
     pub email: Option<String>,

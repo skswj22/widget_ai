@@ -80,18 +80,7 @@ pub(super) fn limits<'a>(lines: impl Iterator<Item = &'a str>, now: i64) -> Wind
         .unwrap_or_default()
 }
 
-pub(super) fn recent(now: i64) -> Windows {
-    let Some(home) = std::env::var_os("USERPROFILE") else {
-        return (None, None);
-    };
-    let root = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(&home).join(".codex"));
-    let mut files = Vec::new();
-    super::jsonl_files(&root.join("sessions"), &mut files);
-    newest(files, now)
-}
-
+#[cfg(test)]
 pub(super) fn newest(mut files: Vec<PathBuf>, now: i64) -> Windows {
     files.sort_by_cached_key(|p| std::cmp::Reverse(super::last_event(p)));
     let mut best: Option<(String, Value)> = None;
@@ -118,4 +107,205 @@ pub(super) fn newest(mut files: Vec<PathBuf>, now: i64) -> Windows {
     }
     best.map(|(_, data)| windows(&data, LOGGED, now))
         .unwrap_or_default()
+}
+pub(crate) type Updates = [(i64, Option<crate::usage::model::Limit>); 2];
+
+#[derive(Default)]
+pub(crate) struct Live {
+    account: Option<u64>,
+    files: std::collections::HashMap<PathBuf, Cursor>,
+    owners: std::collections::HashMap<u64, u64>,
+}
+
+#[derive(Default)]
+struct Cursor {
+    offset: u64,
+    length: u64,
+    created: Option<std::time::SystemTime>,
+    blocked: bool,
+    owner: Option<u64>,
+    tail: Vec<u8>,
+}
+
+impl Live {
+    pub(crate) fn scan(&mut self, dir: &Path, account: u64, now: i64) -> Updates {
+        let initial = self.account != Some(account);
+        let switched = initial && self.account.is_some();
+
+        self.account = Some(account);
+        let mut paths = Vec::new();
+        super::jsonl_files(dir, &mut paths);
+        let mut updates = Updates::default();
+        for path in paths {
+            let cursor = self.files.entry(path.clone()).or_default();
+            if initial {
+                *cursor = Cursor {
+                    blocked: switched,
+                    ..Default::default()
+                };
+            }
+            if !cursor.blocked {
+                let _ = cursor.read(&path, initial, now, account, &mut self.owners, &mut updates);
+            }
+        }
+        updates
+    }
+}
+
+impl Cursor {
+    fn read(
+        &mut self,
+        path: &Path,
+        initial: bool,
+        now: i64,
+        account: u64,
+        owners: &mut std::collections::HashMap<u64, u64>,
+        updates: &mut Updates,
+    ) -> std::io::Result<()> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = fs::File::open(path)?;
+        let meta = file.metadata()?;
+        let length = meta.len();
+        let created = meta.created().ok();
+        if created == self.created && length == self.length {
+            return Ok(());
+        }
+        let mut replaced = created != self.created || length < self.length;
+        if !replaced && !self.tail.is_empty() {
+            file.seek(SeekFrom::Start(self.offset - self.tail.len() as u64))?;
+            let mut bytes = vec![0; self.tail.len()];
+            file.read_exact(&mut bytes)?;
+            replaced = bytes != self.tail;
+        }
+        if replaced {
+            self.tail.clear();
+            self.offset = 0;
+            self.length = 0;
+            self.created = created;
+            self.owner = None;
+        }
+        if self.length == 0 && length > 0 {
+            file.seek(SeekFrom::Start(0))?;
+            let mut first = BufReader::new(&file);
+            let mut header = String::new();
+            first.read_line(&mut header)?;
+            self.owner = serde_json::from_str::<Value>(&header).ok().and_then(|v| {
+                v["payload"]["creator_account_id"].as_str().map(|id| {
+                    use std::hash::{Hash, Hasher};
+                    let mut hash = std::collections::hash_map::DefaultHasher::new();
+                    id.hash(&mut hash);
+                    hash.finish()
+                })
+            });
+            if self
+                .owner
+                .is_some_and(|id| *owners.entry(id).or_insert(account) != account)
+            {
+                self.blocked = true;
+                return Ok(());
+            }
+        }
+        if initial {
+            self.offset = length;
+        }
+        if length == self.length {
+            return Ok(());
+        }
+        let mut reader = BufReader::new(file);
+        reader.seek(SeekFrom::Start(self.offset))?;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 || line.last() != Some(&b'\n') {
+                break;
+            }
+            self.offset += line.len() as u64;
+            if memchr::memmem::find(&line, b"\"token_count\"").is_none() {
+                continue;
+            }
+            let Ok(text) = std::str::from_utf8(&line) else {
+                continue;
+            };
+            let Some((time, data)) = latest(std::iter::once(text)) else {
+                continue;
+            };
+            let Ok(time) = chrono::DateTime::parse_from_rfc3339(&time) else {
+                continue;
+            };
+            let (five, week) = windows(&data, LOGGED, now);
+            for (slot, value) in updates.iter_mut().zip([five, week]) {
+                if value.is_some() && time.timestamp_millis() > slot.0 {
+                    *slot = (time.timestamp_millis(), value);
+                }
+            }
+        }
+        let size = self.offset.min(64) as usize;
+        self.tail.resize(size, 0);
+        reader.seek(SeekFrom::Start(self.offset - size as u64))?;
+        reader.read_exact(&mut self.tail)?;
+        self.length = length;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn event(used: u8) -> String {
+        serde_json::json!({"timestamp":"2026-01-01T00:00:01Z","payload":{
+            "type":"token_count","rate_limits":{"limit_id":"codex",
+            "primary":{"window_minutes":300,"used_percent":used,"resets_at":2000000000},
+            "secondary":null}}})
+        .to_string()
+    }
+
+    #[test]
+    fn live_resume_partial_and_truncation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.jsonl");
+        fs::write(&path, format!("{}\n", event(1))).unwrap();
+        let mut live = Live::default();
+        assert!(live.scan(dir.path(), 1, 0)[0].1.is_none());
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        write!(file, "{}{}", " ".repeat(700_000), event(2)).unwrap();
+        assert!(live.scan(dir.path(), 1, 0)[0].1.is_none());
+        writeln!(file).unwrap();
+        assert_eq!(live.scan(dir.path(), 1, 0)[0].1.unwrap().used, 2.);
+        drop(file);
+        fs::write(&path, format!("{}\n", event(3))).unwrap();
+        assert_eq!(live.scan(dir.path(), 1, 0)[0].1.unwrap().used, 3.);
+        fs::write(&path, format!("{}\n{}\n", event(4), event(5))).unwrap();
+        assert_eq!(live.scan(dir.path(), 1, 0)[0].1.unwrap().used, 4.);
+    }
+
+    #[test]
+    fn live_owner_cannot_follow_account_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut live = Live::default();
+        let header = r#"{"payload":{"creator_account_id":"synthetic"}}"#;
+        fs::write(dir.path().join("old.jsonl"), format!("{header}\n")).unwrap();
+        live.scan(dir.path(), 1, 0);
+        live.scan(dir.path(), 2, 0);
+        fs::write(
+            dir.path().join("new.jsonl"),
+            format!("{header}\n{}\n", event(4)),
+        )
+        .unwrap();
+        assert!(live.scan(dir.path(), 2, 0)[0].1.is_none());
+    }
+
+    #[test]
+    fn live_new_file_and_account_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut live = Live::default();
+        live.scan(dir.path(), 1, 0);
+        let path = dir.path().join("new.jsonl");
+        fs::write(&path, format!("{}\n", event(4))).unwrap();
+        assert_eq!(live.scan(dir.path(), 1, 0)[0].1.unwrap().used, 4.);
+        assert!(live.scan(dir.path(), 2, 0)[0].1.is_none());
+        fs::write(&path, format!("{}\n{}\n", event(4), event(5))).unwrap();
+        assert!(live.scan(dir.path(), 2, 0)[0].1.is_none());
+    }
 }
