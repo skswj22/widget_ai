@@ -20,6 +20,13 @@ pub struct Snapshot {
     pub readings: Vec<Reading>,
 }
 
+/// A changed account waits for the next query. One that cannot be read is a failure.
+fn forget(reading: &mut Reading, account: Option<u64>) {
+    (reading.five, reading.week) = (None, None);
+    reading.checked_at = None;
+    reading.failed = account.is_none();
+}
+
 fn index(tool: Tool) -> usize {
     match tool {
         Tool::Codex => 0,
@@ -118,6 +125,18 @@ impl RefreshState {
         true
     }
 
+    /// Empties what may belong to another account, and keeps the last agy limits on a failure.
+    /// Claude keeps its own in a file.
+    fn settle(&mut self, reading: &mut Reading, account: Option<u64>) {
+        if self.change_account(reading.tool, account) || account.is_none() {
+            forget(reading, account);
+        } else if reading.tool == Tool::Agy && reading.failed {
+            let last = &self.snapshot.readings[index(Tool::Agy)];
+            (reading.five, reading.week) = (last.five, last.week);
+            reading.checked_at = last.checked_at;
+        }
+    }
+
     fn merge_live(&mut self, account: u64, updates: providers::codex::Updates, now: i64) -> bool {
         if self.accounts[0] != Some(account) || !self.tools.contains(&Tool::Codex) {
             return false;
@@ -136,6 +155,8 @@ impl RefreshState {
                 continue;
             }
             self.live.seen[i] = time;
+            // The next query shows this, so it does not count as a change here.
+            reading.checked_at = reading.checked_at.max(Some(time / 1000));
             if *target != value {
                 *target = value;
                 changed = true;
@@ -163,10 +184,10 @@ impl RefreshState {
             self.live.seen = [0; 2];
         }
         if account.is_none() || (old.is_some() && old != account) {
-            reading.five = None;
-            reading.week = None;
+            forget(&mut reading, account);
         } else if old == account {
             let previous = &self.snapshot.readings[0];
+            reading.checked_at = reading.checked_at.max(previous.checked_at);
             for (i, (target, current)) in [&mut reading.five, &mut reading.week]
                 .into_iter()
                 .zip([previous.five, previous.week])
@@ -176,10 +197,6 @@ impl RefreshState {
                     *target = current;
                 }
             }
-        }
-        if self.snapshot.readings[0] == reading {
-            self.generations[0] = generation;
-            return false;
         }
         self.apply(generation, reading)
     }
@@ -265,13 +282,14 @@ pub fn start(app: &AppHandle) {
                         publish(&handle, &guard);
                     }
                 } else {
-                    if guard.change_account(tool, account) || account.is_none() {
-                        reading.five = None;
-                        reading.week = None;
-                    }
-                    if tool == Tool::Claude && guard.changed_at[index(tool)] > 0 {
-                        let limits = claude_limits(&guard, now.timestamp());
-                        (reading.five, reading.week) = limits;
+                    guard.settle(&mut reading, account);
+                    let changed = guard.changed_at[index(tool)] > 0;
+                    if tool == Tool::Claude && changed && account.is_some() {
+                        // Older ones belong to the previous account.
+                        let saved = claude_limits(&guard, now.timestamp());
+                        reading.checked_at = saved.as_ref().map(|s| s.at);
+                        (reading.five, reading.week) =
+                            saved.map_or((None, None), |s| (s.five, s.week));
                     }
                     if guard.apply(generation, reading) {
                         publish(&handle, &guard)
@@ -321,10 +339,12 @@ pub fn start(app: &AppHandle) {
             if let (Some(key), Some(updates)) = (account, updates) {
                 changed |= guard.merge_live(key, updates, now);
             }
-            let limits = claude_limits(&guard, now);
+            let saved = claude_limits(&guard, now);
+            let limits = saved.as_ref().map_or((None, None), |s| (s.five, s.week));
             let claude = &mut guard.snapshot.readings[index(Tool::Claude)];
             if claude.email.is_some() && (claude.five, claude.week) != limits {
                 (claude.five, claude.week) = limits;
+                claude.checked_at = saved.map(|s| s.at).or(claude.checked_at);
                 guard.snapshot.revision += 1;
                 changed = true;
             }
@@ -335,19 +355,9 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-fn claude_limits(
-    state: &RefreshState,
-    now: i64,
-) -> (
-    Option<crate::usage::model::Limit>,
-    Option<crate::usage::model::Limit>,
-) {
-    crate::claude::statusline::location()
-        .map(|path| {
-            crate::claude::statusline::read_since(&path, now, state.changed_at[index(Tool::Claude)])
-                .map_or((None, None), |saved| (saved.five, saved.week))
-        })
-        .unwrap_or_default()
+fn claude_limits(state: &RefreshState, now: i64) -> Option<crate::claude::statusline::Observed> {
+    let path = crate::claude::statusline::location()?;
+    crate::claude::statusline::read_since(&path, now, state.changed_at[index(Tool::Claude)])
 }
 #[cfg(test)]
 mod tests {
@@ -429,6 +439,76 @@ mod tests {
 #[cfg(test)]
 mod live_tests {
     use super::*;
+    fn answer(tool: Tool, used: Option<f64>, at: i64) -> Reading {
+        let mut item = Reading::empty(tool);
+        item.five = used.map(|used| Limit {
+            used,
+            reset_at: Some(9000),
+        });
+        item.failed = used.is_none();
+        item.checked_at = used.map(|_| at);
+        item
+    }
+    fn shown(state: &RefreshState, tool: Tool) -> (Option<f64>, Option<i64>, bool) {
+        let item = &state.snapshot.readings[index(tool)];
+        (item.five.map(|v| v.used), item.checked_at, item.failed)
+    }
+    #[test]
+    fn agy_failure_keeps_last() {
+        let mut state = RefreshState::default();
+        let mut poll = |generation, used, account| {
+            let mut item = answer(Tool::Agy, used, generation as i64);
+            state.settle(&mut item, account);
+            state.apply(generation, item);
+            shown(&state, Tool::Agy)
+        };
+        assert_eq!(poll(1, Some(20.), Some(1)), (Some(20.), Some(1), false));
+        assert_eq!(poll(2, None, Some(1)), (Some(20.), Some(1), true));
+        assert_eq!(poll(3, None, Some(1)), (Some(20.), Some(1), true));
+        assert_eq!(poll(4, Some(30.), Some(1)), (Some(30.), Some(4), false));
+        // Another account, or no known one, never shows the old value.
+        assert_eq!(poll(5, None, Some(2)), (None, None, false));
+        assert_eq!(poll(6, Some(40.), Some(2)), (Some(40.), Some(6), false));
+        assert_eq!(poll(7, None, None), (None, None, true));
+        assert_eq!(poll(8, None, Some(2)), (None, None, true));
+    }
+    #[test]
+    fn account_change_clears_checked() {
+        for tool in [Tool::Claude, Tool::Agy] {
+            let mut state = RefreshState::default();
+            let mut item = answer(tool, Some(20.), 1);
+            state.settle(&mut item, Some(1));
+            state.apply(1, item);
+            let mut item = answer(tool, Some(90.), 2);
+            state.settle(&mut item, Some(2));
+            assert_eq!(
+                (item.five, item.checked_at, item.failed),
+                (None, None, false)
+            );
+        }
+        let mut state = RefreshState::default();
+        state.finish_codex(1, answer(Tool::Codex, Some(20.), 1), Some(1));
+        state.finish_codex(2, answer(Tool::Codex, Some(90.), 2), Some(2));
+        assert_eq!(shown(&state, Tool::Codex), (None, None, false));
+        state.finish_codex(3, answer(Tool::Codex, Some(90.), 3), None);
+        assert_eq!(shown(&state, Tool::Codex), (None, None, true));
+    }
+    #[test]
+    fn codex_failure_keeps_checked() {
+        let mut state = RefreshState::default();
+        state.finish_codex(1, answer(Tool::Codex, Some(20.), 100), Some(1));
+        assert!(state.finish_codex(2, answer(Tool::Codex, None, 0), Some(1)));
+        assert_eq!(shown(&state, Tool::Codex), (Some(20.), Some(100), true));
+        // The session files confirm the same value while the query keeps failing.
+        state.live.started = 0;
+        let same = state.snapshot.readings[0].five;
+        assert!(!state.merge_live(1, [(160_000, same), (0, None)], 10));
+        assert_eq!(state.snapshot.readings[0].checked_at, Some(160));
+        state.merge_live(1, [(0, None), (150_000, same)], 10);
+        assert_eq!(state.snapshot.readings[0].checked_at, Some(160));
+        assert!(state.finish_codex(3, answer(Tool::Codex, None, 0), Some(1)));
+        assert_eq!(shown(&state, Tool::Codex), (Some(20.), Some(160), true));
+    }
     #[test]
     fn live_order_partial_and_recovery() {
         let mut state = RefreshState::default();
