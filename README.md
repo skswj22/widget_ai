@@ -17,7 +17,7 @@ Claude   76%
 ```
 
 - **바탕화면 위젯**: 선택한 도구의 5시간·주간 사용률 및 초기화까지 남은 시간(5시간 / 주간) 표시.
-- **상세 화면**: 카드 클릭 시 계정·플랜 및 오늘·최근 7일 토큰 사용량 표시(agy 한도는 Gemini 기준).
+- **상세 화면**: 카드 클릭 시 계정·플랜, 오늘·최근 7일 토큰 사용량 및 일별 막대그래프 표시(agy 한도는 Gemini 기준).
 - **테마 전환**: 다크 테마 및 라이트 테마 지원.
 
 ## 설치 및 실행
@@ -78,6 +78,7 @@ Claude   76%
 - agy 빠른 조회는 응답 감지 시 대화 기록 파일 길이만 확인(최소 조회 간격 15초).
 - 새로고침 연속 클릭 시 조회 시작 후 15초 이내 도구는 재조회 제외. 조회 실패로 대기 중인 Claude는 실패 후 1분 경과 시 즉시 재조회 가능.
 - 한도 조회 실패 시 마지막 값 유지(초기화 시각 경과 또는 계정 미확인 시 제외). Codex는 빠른 조회 기록으로 보완, Claude는 5분 뒤 재시도.
+- 막대그래프는 최근 7일의 일별 토큰 표시(도구별 최다 사용일 기준 높이). 막대에 마우스를 올리면 전체 숫자 표시.
 - 주간 토큰은 오늘 포함 최근 7일 합계(주간 한도 초기화 시점과 상이 가능, 캐시 포함, 타 PC 사용량 제외).
 - agy 토큰은 CLI 대화 기록의 입력·출력·캐시 합계(Antigravity 앱·IDE 사용량 제외, 사고 토큰의 출력 포함 여부 미확인). 토큰 수를 기록하지 않는 이전 버전 CLI는 `0` 표시.
 
@@ -132,9 +133,10 @@ npx playwright test
 
 ## 문서
 
-- 설계: [전체 구성](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [설치와 Claude 연동](docs/superpowers/specs/2026-12-29-installer-claude-link-design.md), [계정 전환](docs/superpowers/specs/2026-12-29-account-reset-design.md), [도구 고르기](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편](docs/superpowers/specs/2026-12-30-theme-settings-design.md), [Codex 실시간 반영](docs/superpowers/specs/2026-12-30-codex-live-design.md), [agy 바로 조회](docs/superpowers/specs/2026-12-30-agy-live-design.md), [빠른 조회](docs/superpowers/specs/2026-12-30-fast-query-design.md), [Windows 시작 시 실행](docs/superpowers/specs/2026-12-30-autostart-design.md), [확인 시각과 경고 색](docs/superpowers/specs/2026-12-30-freshness-warning-design.md), [수동 새로고침](docs/superpowers/specs/2026-12-30-manual-refresh-design.md)
+- 설계: [전체 구성](docs/superpowers/specs/2026-12-29-widget-ai-design.md), [설치와 Claude 연동](docs/superpowers/specs/2026-12-29-installer-claude-link-design.md), [계정 전환](docs/superpowers/specs/2026-12-29-account-reset-design.md), [도구 고르기](docs/superpowers/specs/2026-12-29-tool-picker-design.md), [가장자리 붙기](docs/superpowers/specs/2026-12-29-edge-snap-design.md), [테마와 설정 개편](docs/superpowers/specs/2026-12-30-theme-settings-design.md), [Codex 실시간 반영](docs/superpowers/specs/2026-12-30-codex-live-design.md), [agy 바로 조회](docs/superpowers/specs/2026-12-30-agy-live-design.md), [빠른 조회](docs/superpowers/specs/2026-12-30-fast-query-design.md), [Windows 시작 시 실행](docs/superpowers/specs/2026-12-30-autostart-design.md), [확인 시각과 경고 색](docs/superpowers/specs/2026-12-30-freshness-warning-design.md), [수동 새로고침](docs/superpowers/specs/2026-12-30-manual-refresh-design.md), [7일 막대그래프](docs/superpowers/specs/2026-12-31-daily-chart-design.md)
 - [Windows 실기 검증](docs/windows-verification.md)
 - [Claude Code 상태줄 연동](docs/claude-statusline.md)
+- [코드 서명 조사](docs/code-signing.md)
 
 ## 라이선스
 
