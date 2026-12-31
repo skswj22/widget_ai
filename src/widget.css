@@ -69,6 +69,13 @@ h2 { margin: 0 0 14px }
 .row + .row { margin-top: 12px }
 .limit + .limit { margin-top: 16px }
 .tokens .row { color: light-dark(#636369, #bbb) }
+/* Every column stands on its day, so the lines above the days join into one. */
+.days { display: grid; grid-template-columns: repeat(7, 1fr); margin: 14px 0 0; padding: 0; list-style: none; font-size: 11px; color: var(--dim) }
+.days li { display: flex; flex-direction: column; justify-content: end; align-items: center; white-space: nowrap }
+.days li:last-child { color: var(--text); font-weight: 600 }
+.days span:first-child { order: 1; align-self: stretch; padding-top: 5px; border-top: 1px solid var(--track); text-align: center }
+.days span:nth-child(2) { margin-bottom: 3px }
+.days div { width: 24px; border-radius: 4px 4px 0 0; background: var(--accent) }
 .settings { padding: 14px; user-select: none }
 .settings h1 { font-size: 14px; margin: 2px 0 0 }
 .settings p { margin: -4px 0 0; color: var(--dim) }

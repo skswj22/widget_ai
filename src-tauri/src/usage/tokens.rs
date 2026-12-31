@@ -1,4 +1,4 @@
-use crate::usage::model::{Daily, Tool};
+use crate::usage::model::Tool;
 use chrono::{DateTime, Days, Local, NaiveDate};
 use serde_json::Value;
 use std::{
@@ -122,7 +122,7 @@ impl FileUsage {
 }
 
 impl TokenIndex {
-    pub fn read(&mut self, tool: Tool, root: &Path, now: DateTime<Local>) -> Option<Daily> {
+    pub fn read(&mut self, tool: Tool, root: &Path, now: DateTime<Local>) -> Option<[u64; 7]> {
         let dirs = match tool {
             Tool::Codex => &["sessions", "archived_sessions"][..],
             Tool::Claude => &["projects"][..],
@@ -141,7 +141,14 @@ impl TokenIndex {
         if files.is_empty() {
             return None;
         }
-        let mut daily = Daily::default();
+        let mut week = [0; 7];
+        // Unchanged files keep days that have since left the week.
+        let mut add = |day: NaiveDate, tokens: u64| {
+            let slot = usize::try_from((day - first).num_days()).ok();
+            if let Some(sum) = slot.and_then(|slot| week.get_mut(slot)) {
+                *sum += tokens;
+            }
+        };
         let mut messages = HashMap::new();
         let mut seen = std::collections::HashSet::new();
         for path in files {
@@ -153,14 +160,9 @@ impl TokenIndex {
             let usage = self.files.entry(path.clone()).or_default();
             let _ = usage.update(tool, &path, first);
             seen.insert(path);
-            daily.today += usage.days.get(&today).copied().unwrap_or(0);
-            // Unchanged files keep days that have since left the week.
-            daily.week += usage
-                .days
-                .iter()
-                .filter(|(day, _)| **day >= first)
-                .map(|(_, n)| n)
-                .sum::<u64>();
+            for (day, tokens) in &usage.days {
+                add(*day, *tokens);
+            }
             for (id, item) in &usage.messages {
                 if messages
                     .get(id)
@@ -170,16 +172,11 @@ impl TokenIndex {
                 }
             }
         }
-        for (_, date, tokens) in messages.into_values() {
-            if date == today {
-                daily.today += tokens
-            }
-            if date >= first {
-                daily.week += tokens
-            }
+        for (_, day, tokens) in messages.into_values() {
+            add(day, tokens);
         }
         self.files.retain(|path, _| seen.contains(path));
-        Some(daily)
+        Some(week)
     }
 }
 #[cfg(test)]
@@ -216,15 +213,17 @@ mod tests {
         sample(Tool::Codex, &data, |index, root, _, now| {
             assert_eq!(
                 index.read(Tool::Codex, root, now),
-                Some(Daily {
-                    today: 35,
-                    week: 95
-                })
+                Some([60, 0, 0, 0, 0, 0, 35])
             );
             // The file has not changed, but the 23rd is now more than seven days ago.
             assert_eq!(
                 index.read(Tool::Codex, root, now + Days::new(1)),
-                Some(Daily { today: 0, week: 35 })
+                Some([0, 0, 0, 0, 0, 35, 0])
+            );
+            // Seen from the 28th, the 29th is yet to come.
+            assert_eq!(
+                TokenIndex::default().read(Tool::Codex, root, now - Days::new(1)),
+                Some([40, 60, 0, 0, 0, 0, 0])
             );
         });
     }
@@ -236,7 +235,7 @@ mod tests {
             let opened = SystemTime::from(now) - std::time::Duration::from_secs(5 * 86400);
             let handle = fs::File::options().write(true).open(file).unwrap();
             handle.set_modified(opened).unwrap();
-            assert_eq!(index.read(Tool::Codex, root, now).unwrap().today, 7);
+            assert_eq!(index.read(Tool::Codex, root, now).unwrap()[6], 7);
         });
     }
 
@@ -249,10 +248,7 @@ mod tests {
         sample(Tool::Claude, &data, |index, root, _, now| {
             assert_eq!(
                 index.read(Tool::Claude, root, now),
-                Some(Daily {
-                    today: 14,
-                    week: 14
-                })
+                Some([0, 0, 0, 0, 0, 0, 14])
             );
         });
     }
@@ -292,10 +288,7 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(
                 index.read(Tool::Agy, root.path(), now),
-                Some(Daily {
-                    today: 647,
-                    week: 969
-                })
+                Some([322, 0, 0, 0, 0, 0, 647])
             );
         }
         // A file that cannot be opened keeps its last count and does not hide the others.
@@ -306,7 +299,7 @@ mod tests {
                         .join("b/.system_generated/logs/transcript.jsonl"),
                 )
                 .unwrap();
-        let today = |index: &mut TokenIndex| index.read(Tool::Agy, root.path(), now).unwrap().today;
+        let today = |index: &mut TokenIndex| index.read(Tool::Agy, root.path(), now).unwrap()[6];
         assert_eq!(today(&mut index), 647);
         assert_eq!(today(&mut TokenIndex::default()), 323);
     }
@@ -319,17 +312,17 @@ mod tests {
             Tool::Claude,
             &line[..line.len() - 1],
             |index, root, file, now| {
-                assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 0);
+                assert_eq!(index.read(Tool::Claude, root, now).unwrap()[6], 0);
                 fs::OpenOptions::new()
                     .append(true)
                     .open(file)
                     .unwrap()
                     .write_all(b"}\n")
                     .unwrap();
-                assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 9);
-                assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 9);
+                assert_eq!(index.read(Tool::Claude, root, now).unwrap()[6], 9);
+                assert_eq!(index.read(Tool::Claude, root, now).unwrap()[6], 9);
                 fs::write(file, "").unwrap();
-                assert_eq!(index.read(Tool::Claude, root, now).unwrap().today, 0);
+                assert_eq!(index.read(Tool::Claude, root, now).unwrap()[6], 0);
             },
         );
     }

@@ -6,11 +6,14 @@ const limit = (used, seconds = 16320) => ({ used, reset_at: now + seconds })
 const snapshot = {
   revision: 1,
   readings: [
-    { tool: 'codex', email: 'abc***@example.com', plan: 'Plus', five: limit(34), week: limit(18, 273600), tokens: { today: 12345678, week: 87654321 } },
-    { tool: 'claude', email: 'def***@example.com', plan: 'Team', five: limit(0), week: null, tokens: { today: 45678, week: 76543210 } },
-    { tool: 'agy', email: 'ghi***@example.com', five: limit(99.6), week: limit(0.4), tokens: { today: 3456789, week: 23456789 } }
+    { tool: 'codex', email: 'abc***@example.com', plan: 'Plus', five: limit(34), week: limit(18, 273600), tokens: [0, 0, 0, 0, 0, 75308643, 12345678] },
+    { tool: 'claude', email: 'def***@example.com', plan: 'Team', five: limit(0), week: null, tokens: [76497532, 0, 0, 0, 0, 0, 45678] },
+    { tool: 'agy', email: 'ghi***@example.com', five: limit(99.6), week: limit(0.4), tokens: [0, 0, 0, 20000000, 0, 0, 3456789] }
   ]
 }
+
+// The days are named in local time.
+test.use({ timezoneId: 'Asia/Seoul' })
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
@@ -98,6 +101,51 @@ test('checked_line', async ({ page }) => {
   const [card, note] = await Promise.all(['.tokens', '.checked'].map(name => page.locator(name).boundingBox()))
   expect(note.y).toBeGreaterThanOrEqual(card.y + card.height)
   await expect(page.locator('.checked')).toHaveCSS('text-align', 'right')
+})
+
+test('daily_chart', async ({ page }) => {
+  const tokens = [9200000, 21400000, 0, 1, 31200000, 23660000, 8640000]
+  const days = page.locator('.days li')
+  const bars = page.locator('.days div')
+  for (const [tool, theme, color] of [['codex', 'dark', 'rgb(255, 255, 255)'], ['codex', 'light', 'rgb(28, 28, 30)'], ['claude', 'dark', 'rgb(217, 119, 87)']]) {
+    await draw(page, reading({ tool, tokens }), tool, theme)
+    await expect(page.locator('.tokens .row')).toHaveText(['오늘8,640,000', '주간94,100,001'])
+    // The day is read before its number, but stands below it.
+    await expect(days).toHaveText(['수920만', '목2140만', '금0', '토1', '일3120만', '월2366만', '오늘864만'])
+    expect(await days.evaluateAll(all => all.map(day => day.title))).toEqual(tokens.map(count => count.toLocaleString('ko-KR')))
+    const boxes = await bars.evaluateAll(all => all.map(bar => bar.getBoundingClientRect().toJSON()))
+    const heights = tokens.filter(Boolean).map(count => Math.max(2, count / 31200000 * 54))
+    expect(boxes).toHaveLength(heights.length)
+    heights.forEach((height, i) => expect(boxes[i].height).toBeCloseTo(height, 0))
+    expect(new Set(boxes.map(box => box.bottom.toFixed(1))).size).toBe(1)
+    for (const bar of await bars.all()) await expect(bar).toHaveCSS('background-color', color)
+    const [day, count] = await days.last().locator('span').evaluateAll(all => all.map(node => node.getBoundingClientRect().toJSON()))
+    expect(count.bottom).toBeLessThanOrEqual(boxes.at(-1).top)
+    expect(day.top).toBeGreaterThanOrEqual(boxes.at(-1).bottom)
+  }
+})
+
+test('daily_chart_edges', async ({ page }) => {
+  await draw(page, reading({ tokens: Array(7).fill(0) }), 'codex')
+  await expect(page.locator('.days li span:nth-child(2)')).toHaveText(Array(7).fill('0'))
+  await expect(page.locator('.days div')).toHaveCount(0)
+  await draw(page, reading({ tokens: null }), 'codex')
+  await expect(page.locator('.tokens .row')).toHaveText(['오늘—', '주간—'])
+  await expect(page.locator('.days')).toHaveCount(0)
+  await draw(page, reading({ tokens: Array(7).fill(99994999) }), 'codex')
+  for (const width of [454, 360]) {
+    await page.setViewportSize({ width, height: 600 })
+    const counts = await page.locator('.days li span:nth-child(2)').evaluateAll(all => all.map(node => {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const { left, right } = range.getBoundingClientRect()
+      return { left, right, lines: range.getClientRects().length, text: node.textContent }
+    }))
+    expect(counts.map(count => count.text)).toEqual(Array(7).fill('9999만'))
+    expect(counts.map(count => count.lines)).toEqual(Array(7).fill(1))
+    for (let i = 1; i < 7; i++) expect(counts[i].left - counts[i - 1].right).toBeGreaterThan(3)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+  }
 })
 
 test('card_shows_failure', async ({ page }) => {
@@ -391,6 +439,7 @@ test.describe('app window', () => {
       expect(await theme(page)).toBe(name)
       expect(await poor(), name + ' summary').toEqual([])
       await page.getByRole('button', { name: 'Codex 상세 보기' }).click()
+      await expect(page.locator('.days li')).toHaveCount(7)
       expect(await poor(), name + ' details').toEqual([])
       await page.evaluate(() => window.emit('open-settings'))
       await expect(page.locator('.tool')).toHaveCount(3)

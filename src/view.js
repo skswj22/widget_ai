@@ -126,6 +126,29 @@ function toolbar({ shown, version, busy, run }) {
   return bar
 }
 
+const full = count => count.toLocaleString('ko-KR')
+const short = new Intl.NumberFormat('ko-KR', { notation: 'compact' })
+
+/** One column for each of the last seven days. The busiest day is 54px tall. */
+function chart(tokens, now) {
+  const list = element('ol', null, 'days')
+  const most = Math.max(...tokens)
+  tokens.forEach((count, i) => {
+    const day = new Date(now * 1000)
+    day.setDate(day.getDate() + i - 6)
+    const column = element('li')
+    column.title = full(count)
+    column.append(element('span', i === 6 ? '오늘' : day.toLocaleDateString('ko-KR', { weekday: 'short' })), element('span', short.format(count)))
+    if (count) {
+      const bar = element('div')
+      bar.style.height = Math.max(2, count / most * 54) + 'px'
+      column.append(bar)
+    }
+    list.append(column)
+  })
+  return list
+}
+
 function details(root, reading, now, select) {
   const header = element('header')
   const back = element('button', '‹')
@@ -148,11 +171,14 @@ function details(root, reading, now, select) {
   root.append(header, panel)
   const tokens = element('section', null, 'panel tokens')
   tokens.append(element('h2', '토큰 사용량'))
-  for (const [key, label] of [['today', '오늘'], ['week', '주간']]) {
+  tokens.style.setProperty('--accent', tools[reading.tool][2])
+  const days = reading.tokens
+  for (const [label, count] of [['오늘', days?.[6]], ['주간', days?.reduce((sum, day) => sum + day)]]) {
     const row = element('div', null, 'row')
-    row.append(element('span', label), element('b', reading.tokens?.[key]?.toLocaleString('ko-KR') ?? '—'))
+    row.append(element('span', label), element('b', count == null ? '—' : full(count)))
     tokens.append(row)
   }
+  if (days) tokens.append(chart(days, now))
   root.append(tokens, element('p', checked(reading, now), 'checked'))
 }
 

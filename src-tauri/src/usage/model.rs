@@ -26,12 +26,6 @@ pub struct Limit {
     pub reset_at: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct Daily {
-    pub today: u64,
-    pub week: u64,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Reading {
     pub tool: Tool,
@@ -39,7 +33,8 @@ pub struct Reading {
     pub plan: Option<String>,
     pub five: Option<Limit>,
     pub week: Option<Limit>,
-    pub tokens: Option<Daily>,
+    /// The last seven days, today last.
+    pub tokens: Option<[u64; 7]>,
     /// When the limits were last known to be right.
     pub checked_at: Option<i64>,
     /// Whether the last query for the limits failed.
